@@ -6,7 +6,7 @@ Desktop app that turns online playlists into MP3 files ready for **RekordBox** a
 
 - **Downloader** — paste YouTube, Spotify or SoundCloud links (as many as you want). Tracks are matched across services when one of them does not have the song, downloaded in parallel as MP3 with square 800×800 artwork, and tagged so duplicates are recognised later.
 - **Synchronizer** — pick what should stay in sync (a local folder or a RekordBox playlist) and where the music comes from (online playlists or a local folder). Shows what is missing and what is extra; nothing is downloaded, deleted or written to RekordBox without your confirmation.
-- **Playlist Builder** — create RekordBox playlists from a `.xml`/`.txt` playlist file or a folder of music.
+- **Converter** — tools for files you already have: **Playlist Builder** creates RekordBox playlists from a `.xml`/`.txt` file or a folder of music; **Fix tags** updates older downloads to the current tag layout.
 - **History** — every operation with per-track results and the reason for each failure.
 - **Setup** — connect Spotify and your YouTube login from inside the app. No files to edit.
 
@@ -47,6 +47,7 @@ api/                  Methods exposed to the interface, one module per action
   synchronizer.py     Folder comparison and orphan cleanup
   chain.py            Online playlist → folder → RekordBox in one flow
   playlist_builder.py RekordBox playlist creation and folder sync
+  converter.py        Tag migration of older downloads
   setup.py            Spotify keys, browser cookies, tool checks
 Features/             Core logic, also usable from the terminal
   providers/          youtube, spotify, soundcloud (common interface)
@@ -54,7 +55,8 @@ Features/             Core logic, also usable from the terminal
   download_engine.py  Parallel downloads, rate limits, automatic pause on blocks
   library.py          Index of local MP3s by provider id
   rekordbox_sync.py   Folder ↔ RekordBox playlist diff and apply
-  fix_artwork.py      Artwork + YOUTUBE_ID / SPOTIFY_ID / SOUNDCLOUD_ID tags
+  fix_artwork.py      Artwork + ID3 metadata + provider tags
+  migrate_library.py  Bring older downloads to the current tags (also `project --migrate`)
   history.py          SQLite log of every run
 UI/                   React + Vite + Tailwind interface (views, components, hooks)
 tests/                Unit tests, one file per feature (pytest, ≥95% coverage)
@@ -64,7 +66,7 @@ Downloads/ History/   Music and logs (never committed)
 
 ## Interface
 
-Home → **Downloader · Synchronizer · Playlist Builder · History**, plus a Setup link in the footer. Every screen has a `?` button with a three-line explanation. The Synchronizer always follows one direction: online playlist → local folder → RekordBox.
+Home → **Downloader · Synchronizer · Converter · History**, plus Setup at the top right. Every screen has a `?` button with a three-line explanation. The Synchronizer always follows one direction: online playlist → local folder → RekordBox.
 
 ## Setup notes
 

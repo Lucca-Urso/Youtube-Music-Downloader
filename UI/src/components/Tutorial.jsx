@@ -31,6 +31,23 @@ export const TUTORIALS = {
     ],
     privacy: [PRIVACY.youtube, PRIVACY.spotify, PRIVACY.soundcloud],
   },
+  converter: {
+    title: 'Converter',
+    purpose: 'Tools that read files you already have and turn them into something RekordBox understands.',
+    steps: [
+      'Playlist Builder: a playlist file or a folder of music becomes RekordBox playlists.',
+      'Fix tags: older downloads get artist, album, genre and the UMUPY source tag, so RekordBox shows them properly and syncs recognise them.',
+    ],
+  },
+  fixtags: {
+    title: 'Fix tags',
+    purpose: 'Rewrites the tags of MP3s downloaded before this version, without touching the audio.',
+    steps: [
+      'Pick the folder (Downloads by default). Every file is checked and you see exactly what would change.',
+      'Untick anything you want to leave alone, then confirm.',
+      'Tracks already in RekordBox need "Reload Tag" there, or a new sync of the folder, to pick up the changes.',
+    ],
+  },
   builder: {
     title: 'Playlist Builder',
     purpose: 'Creates RekordBox playlists from a playlist file or a folder of music you already imported into RekordBox.',

@@ -25,9 +25,9 @@ const features = [
     ),
   },
   {
-    id: 'builder',
-    title: 'Playlist Builder',
-    description: 'Create RekordBox playlists from a playlist file or a folder of music.',
+    id: 'converter',
+    title: 'Converter',
+    description: 'Make what you already have RekordBox-ready: build playlists from files, fix tags of older downloads.',
     icon: (
       <svg viewBox="0 0 24 24" className="h-6 w-6 fill-none stroke-current" strokeWidth="1.8" strokeLinecap="round" strokeLinejoin="round">
         <path d="M4 6h16M4 12h16M4 18h9" />

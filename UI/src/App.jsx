@@ -2,7 +2,7 @@ import { useState } from 'react'
 import Home from './views/Home'
 import Downloader from './views/Downloader'
 import Synchronizer from './views/Synchronizer'
-import PlaylistBuilder from './views/PlaylistBuilder'
+import Converter from './views/Converter'
 import History from './views/History'
 import Setup from './views/Setup'
 import { JobsProvider, useJobs } from './jobs/JobsContext'
@@ -47,7 +47,7 @@ function Shell() {
           <Home onNavigate={navigate} />
         </>
       )}
-      {showPage && page === 'builder' && <PlaylistBuilder onBack={() => setPage('home')} />}
+      {showPage && page === 'converter' && <Converter onBack={() => setPage('home')} />}
       {showPage && page === 'history' && <History onBack={() => setPage('home')} />}
       {showPage && page === 'setup' && <Setup onBack={() => setPage('home')} />}
 

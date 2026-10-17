@@ -1,4 +1,5 @@
 from api.chain import ChainApi
+from api.converter import ConverterApi
 from api.downloader import DownloaderApi
 from api.history_api import HistoryApi
 from api.jobs import MAX_JOBS, JobManager
@@ -7,10 +8,11 @@ from api.setup import SetupApi
 from api.synchronizer import SynchronizerApi
 
 
-class UmupyApi(DownloaderApi, SynchronizerApi, PlaylistBuilderApi, ChainApi, HistoryApi, SetupApi):
+class UmupyApi(DownloaderApi, SynchronizerApi, PlaylistBuilderApi, ChainApi, ConverterApi, HistoryApi, SetupApi):
     def __init__(self):
         self._jobs = JobManager()
         PlaylistBuilderApi.__init__(self)
+        ConverterApi.__init__(self)
 
     def create_job(self, kind="download", label=None):
         job = self._jobs.create(kind, label)
