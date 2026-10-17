@@ -67,3 +67,14 @@ def test_individual_tasks(commands):
 def test_requires_one_task():
     with pytest.raises(SystemExit):
         project.main([])
+
+
+def test_migrate_forwards_extra_arguments(commands):
+    project.main(["--migrate", "--apply", "/music"])
+
+    assert commands[0][0][-3:] == [os.path.join(project.PROJECT_DIR, "Features", "migrate_library.py"), "--apply", "/music"]
+
+
+def test_unknown_extra_arguments_are_rejected(commands):
+    with pytest.raises(SystemExit):
+        project.main(["--test", "--bogus"])

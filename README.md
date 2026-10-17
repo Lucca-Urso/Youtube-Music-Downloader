@@ -19,7 +19,7 @@ Requirements: [Python 3.10+](https://www.python.org/downloads/), [Node.js 18+](h
 ./project --run
 ```
 
-`--setup` installs the Python packages, builds the interface and runs the tests. Other commands: `--test`, `--ui` (rebuild the interface), `--dev` (interface with hot reload).
+`--setup` installs the Python packages, builds the interface and runs the tests. Other commands: `--test`, `--ui` (rebuild the interface), `--dev` (interface with hot reload), `--migrate` (preview how older downloads would be updated to the current tags; add `--apply` to write).
 
 Packaged app: `python3 -m PyInstaller --noconfirm umupy.spec` produces `dist/UMUPY.app` (macOS) or `dist/UMUPY/UMUPY.exe` (Windows). Binaries placed in `bin/` are shipped inside it. The packaged app keeps its data in `~/UMUPY/`.
 

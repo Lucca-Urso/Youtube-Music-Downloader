@@ -493,12 +493,12 @@ def real_subprocess(monkeypatch):
     return real
 
 
-def test_run_streaming_collects_lines(fake_run):
+def test_run_streaming_collects_lines(fake_run, tmp_path):
     import subprocess
 
     monkeypatch_popen = subprocess.Popen
     code, lines = yt_downloader.run_streaming(
-        [sys.executable, "-c", "import sys; print('one'); sys.stdout.write('two\\rthree\\n'); sys.exit(3)"], cwd="/tmp",
+        [sys.executable, "-c", "import sys; print('one'); sys.stdout.write('two\\rthree\\n'); sys.exit(3)"], cwd=str(tmp_path),
         on_line=lambda line: None,
     )
 
@@ -507,7 +507,7 @@ def test_run_streaming_collects_lines(fake_run):
     assert subprocess.Popen is monkeypatch_popen
 
 
-def test_run_streaming_cancels_running_process(fake_run):
+def test_run_streaming_cancels_running_process(fake_run, tmp_path):
     import threading
 
     cancel = threading.Event()
@@ -519,7 +519,7 @@ def test_run_streaming_cancels_running_process(fake_run):
 
     code, lines = yt_downloader.run_streaming(
         [sys.executable, "-u", "-c", "import time, sys\nprint('started', flush=True)\ntime.sleep(30)\nprint('never')"],
-        cwd="/tmp", on_line=on_line, cancel_event=cancel,
+        cwd=str(tmp_path), on_line=on_line, cancel_event=cancel,
     )
 
     assert code == yt_downloader.CANCELLED_RETURN_CODE
@@ -570,20 +570,21 @@ def test_remove_partial_downloads_edge_cases(tmp_path):
     assert sorted(os.listdir(tmp_path)) == ["Songbird.mp3", "Unrelated Thing.part"]
 
 
-def test_run_streaming_handles_trailing_text_and_kill_failures(fake_run, monkeypatch):
+def test_run_streaming_handles_trailing_text_and_kill_failures(fake_run, monkeypatch, tmp_path):
     import threading
 
-    code, lines = yt_downloader.run_streaming([sys.executable, "-c", "import sys; sys.stdout.write('tail without newline')"], cwd="/tmp")
+    code, lines = yt_downloader.run_streaming([sys.executable, "-c", "import sys; sys.stdout.write('tail without newline')"], cwd=str(tmp_path))
     assert (code, lines) == (0, ["tail without newline"])
 
-    monkeypatch.setattr(os, "killpg", lambda *a: (_ for _ in ()).throw(ProcessLookupError()))
+    monkeypatch.setattr(os, "killpg", lambda *a: (_ for _ in ()).throw(ProcessLookupError()), raising=False)
+    monkeypatch.setattr(yt_downloader.subprocess.Popen, "terminate", lambda self: (_ for _ in ()).throw(OSError("gone")))
     cancel = threading.Event()
     cancel.set()
-    code, _ = yt_downloader.run_streaming([sys.executable, "-c", "print('x')"], cwd="/tmp", cancel_event=cancel)
+    code, _ = yt_downloader.run_streaming([sys.executable, "-c", "print('x')"], cwd=str(tmp_path), cancel_event=cancel)
     assert code == yt_downloader.CANCELLED_RETURN_CODE
 
 
-def test_run_streaming_on_windows_uses_terminate(fake_run, monkeypatch):
+def test_run_streaming_on_windows_uses_terminate(fake_run, monkeypatch, tmp_path):
     import subprocess
     import threading
 
@@ -611,7 +612,7 @@ def test_run_streaming_on_windows_uses_terminate(fake_run, monkeypatch):
     cancel = threading.Event()
     cancel.set()
 
-    code, lines = yt_downloader.run_streaming(["x"], cwd="/tmp", cancel_event=cancel)
+    code, lines = yt_downloader.run_streaming(["x"], cwd=str(tmp_path), cancel_event=cancel)
 
     assert terminated == [True]
     assert code == yt_downloader.CANCELLED_RETURN_CODE

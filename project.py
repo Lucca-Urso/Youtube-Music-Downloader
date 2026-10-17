@@ -50,6 +50,10 @@ def start(dev=False):
     run(command)
 
 
+def migrate(arguments):
+    run([sys.executable, os.path.join(PROJECT_DIR, "Features", "migrate_library.py"), *arguments])
+
+
 def setup():
     install_python()
     install_ui()
@@ -65,11 +69,19 @@ def build_parser():
     group.add_argument("--ui", action="store_true", help="install UI dependencies and build the frontend")
     group.add_argument("--run", action="store_true", help="start the desktop app")
     group.add_argument("--dev", action="store_true", help="start the desktop app against the Vite dev server")
+    group.add_argument("--migrate", action="store_true", help="update existing downloads to the current tag layout (add --apply to write)")
     return parser
 
 
 def main(argv=None):
-    arguments = build_parser().parse_args(argv)
+    arguments, extra = build_parser().parse_known_args(argv)
+
+    if arguments.migrate:
+        migrate(extra)
+        return
+
+    if extra:
+        build_parser().error(f"unrecognized arguments: {' '.join(extra)}")
 
     if arguments.setup:
         setup()
