@@ -83,18 +83,29 @@ class DownloadEngine:
         self.block_count = 0
         self.active = {}
         self.results = []
+        self.cancel_event = threading.Event()
+        self.skipped = []
 
     def emit(self, kind, payload):
         self.on_event(kind, payload)
 
+    def cancel(self):
+        self.cancel_event.set()
+        self.resume_at = 0.0
+
+    @property
+    def cancelled(self):
+        return self.cancel_event.is_set()
+
     def snapshot(self):
         with self.lock:
-            paused = self.clock() < self.resume_at
+            paused = self.clock() < self.resume_at and not self.cancelled
             return {
                 "active": [dict(item) for item in self.active.values()],
                 "paused": paused,
                 "paused_reason": self.paused_reason if paused else None,
                 "resume_in": max(0, round(self.resume_at - self.clock())) if paused else 0,
+                "cancelled": self.cancelled,
             }
 
     def set_active(self, track, provider, retrying):
@@ -104,14 +115,37 @@ class DownloadEngine:
                 "title": track["title"],
                 "provider": provider,
                 "retrying": retrying,
+                "stage": "Starting",
+                "percent": None,
+                "message": "Starting",
             }
+
+    def report_line(self, track, line):
+        info = yt_downloader.describe_output_line(line)
+
+        if not info:
+            return
+
+        with self.lock:
+            item = self.active.get(track["id"])
+
+            if item is None:
+                return
+
+            if info["stage"]:
+                item["stage"] = info["stage"]
+
+            if info["percent"] is not None:
+                item["percent"] = info["percent"]
+
+            item["message"] = info["message"]
 
     def clear_active(self, track):
         with self.lock:
             self.active.pop(track["id"], None)
 
     def wait_if_paused(self):
-        while True:
+        while not self.cancelled:
             with self.lock:
                 remaining = self.resume_at - self.clock()
 
@@ -131,11 +165,13 @@ class DownloadEngine:
         self.emit("paused", {"reason": reason, "seconds": round(delay)})
         return delay
 
-    def download_once(self, candidate, provider):
+    def download_once(self, candidate, provider, track=None):
         video = {**candidate, "source": provider}
         return yt_downloader.download_video(
             video, self.output_directory, self.template, self.script_directory, self.ffmpeg_path,
             capture=True, sleep_arguments=SLEEP_ARGUMENTS.get(provider),
+            on_line=(lambda line: self.report_line(track, line)) if track is not None else None,
+            cancel_event=self.cancel_event,
         )
 
     def attempt(self, track, candidate, provider, retrying):
@@ -144,12 +180,19 @@ class DownloadEngine:
 
         while True:
             self.wait_if_paused()
+
+            if self.cancelled:
+                return False, "Cancelled"
+
             self.limiter.acquire(provider)
             self.set_active(track, provider, retrying)
-            return_code, error_text = self.download_once(candidate, provider)
+            return_code, error_text = self.download_once(candidate, provider, track)
 
             if return_code == 0:
                 return True, None
+
+            if self.cancelled or return_code == yt_downloader.CANCELLED_RETURN_CODE:
+                return False, "Cancelled"
 
             if is_block_error(error_text) and blocks < MAX_BLOCK_RETRIES:
                 blocks += 1
@@ -179,6 +222,12 @@ class DownloadEngine:
         return match, attempts
 
     def process(self, track):
+        if self.cancelled:
+            with self.lock:
+                self.skipped.append(track["id"])
+
+            return
+
         candidate = dict(track)
         provider = candidate.get("source") or "youtube"
         tried = []
@@ -197,6 +246,10 @@ class DownloadEngine:
 
                 if ok:
                     self.finish(track, True, candidate, provider, None)
+                    return
+
+                if error_text == "Cancelled":
+                    self.finish(track, False, last_candidate, provider, "Cancelled")
                     return
 
                 self.emit("attempt", {"track": track, "provider": provider, "status": "failed", "error": error_text})

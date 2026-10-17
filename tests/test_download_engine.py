@@ -31,7 +31,7 @@ def engine_factory(tmp_path, monkeypatch):
         calls = []
         lock = threading.Lock()
 
-        def fake_download(video, output_directory, template, script_directory, ffmpeg_path, capture=False, sleep_arguments=None):
+        def fake_download(video, output_directory, template, script_directory, ffmpeg_path, capture=False, sleep_arguments=None, on_line=None, cancel_event=None):
             with lock:
                 calls.append({"id": video["id"], "source": video["source"], "sleep": sleep_arguments})
                 queue = outcomes[(video["id"], video["source"])]
@@ -83,7 +83,7 @@ def test_engine_downloads_all_tracks_in_parallel_pools(engine_factory):
     assert {c["id"]: c["sleep"] for c in calls}["a"] == download_engine.SLEEP_ARGUMENTS["youtube"]
     assert {c["id"]: c["sleep"] for c in calls}["c"] == download_engine.SLEEP_ARGUMENTS["soundcloud"]
     assert [kind for kind, _ in events].count("finished") == 3
-    assert engine.snapshot() == {"active": [], "paused": False, "paused_reason": None, "resume_in": 0}
+    assert engine.snapshot() == {"active": [], "paused": False, "paused_reason": None, "resume_in": 0, "cancelled": False}
 
 
 def test_engine_falls_back_to_another_provider(engine_factory, monkeypatch):
@@ -195,7 +195,17 @@ def test_active_tracking_and_wait_if_paused(engine_factory):
     engine, _, _, clock = engine_factory({})
     engine.set_active(track("a"), "youtube", True)
 
-    assert engine.snapshot()["active"] == [{"id": "a", "title": "Track a", "provider": "youtube", "retrying": True}]
+    assert engine.snapshot()["active"] == [
+        {"id": "a", "title": "Track a", "provider": "youtube", "retrying": True, "stage": "Starting", "percent": None, "message": "Starting"}
+    ]
+
+    engine.report_line(track("a"), "[download]  43.2% of 5.12MiB at 1.20MiB/s ETA 00:03")
+    item = engine.snapshot()["active"][0]
+    assert item["percent"] == 43.2 and item["stage"] == "Downloading" and "1.20MiB/s" in item["message"]
+    engine.report_line(track("a"), "[ExtractAudio] Destination: x.mp3")
+    assert engine.snapshot()["active"][0]["stage"] == "Converting to MP3"
+    engine.report_line(track("a"), "noise")
+    engine.report_line(track("zzz"), "[ExtractAudio] x")
 
     engine.clear_active(track("a"))
     assert engine.snapshot()["active"] == []
@@ -261,3 +271,33 @@ def test_is_transient_error():
     assert download_engine.is_transient_error("HTTP Error 403: Forbidden")
     assert not download_engine.is_transient_error("HTTP Error 429")
     assert not download_engine.is_transient_error("This video is DRM protected")
+
+
+def test_cancel_stops_pending_tracks_and_marks_running_as_cancelled(engine_factory, monkeypatch):
+    engine, events, calls, _ = engine_factory({})
+    seen_events = []
+
+    def fake_download(video, *args, cancel_event=None, **kwargs):
+        seen_events.append(cancel_event)
+        engine.cancel()
+        return yt_downloader.CANCELLED_RETURN_CODE, "Cancelled"
+
+    monkeypatch.setattr(yt_downloader, "download_video", fake_download)
+
+    results = engine.run([track("a"), track("b"), track("c")])
+
+    assert seen_events == [engine.cancel_event]
+    assert [(r["id"], r["ok"], r["error"]) for r in results] == [("a", False, "Cancelled")]
+    assert sorted(engine.skipped) == ["b", "c"]
+    assert engine.snapshot()["cancelled"] is True
+    assert engine.snapshot()["paused"] is False
+    assert [k for k, _ in events] == ["finished"]
+
+
+def test_cancel_during_pause_wakes_immediately(engine_factory):
+    engine, _, _, clock = engine_factory({})
+    engine.pause("blocked")
+    engine.cancel()
+
+    engine.wait_if_paused()
+    assert engine.attempt(track("a"), track("a"), "youtube", False) == (False, "Cancelled")

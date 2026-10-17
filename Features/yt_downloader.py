@@ -439,7 +439,117 @@ def write_sidecar(video, output_directory):
 DEFAULT_SLEEP_ARGUMENTS = ["--sleep-requests", "2", "--sleep-interval", "5", "--max-sleep-interval", "10"]
 
 
-def download_video(video, output_directory, output_template, script_directory, ffmpeg_path, capture=False, sleep_arguments=None):
+CANCELLED_RETURN_CODE = -999
+PROGRESS_PATTERN = re.compile(r"\[download\]\s+(?P<percent>[\d.]+)%(?:\s+of\s+~?\s*(?P<size>[\d.]+\s*\w+))?(?:\s+at\s+(?P<speed>[\d.]+\s*\w+/s))?(?:\s+ETA\s+(?P<eta>[\d:]+))?")
+STAGE_PATTERNS = (
+    (re.compile(r"Sleeping [\d.]+ seconds"), "Waiting before next request"),
+    (re.compile(r"\[jsc"), "Solving YouTube challenge"),
+    (re.compile(r"^\[youtube\]|^\[soundcloud\]|Extracting URL|Downloading (webpage|player|API JSON|m3u8)"), "Fetching track info"),
+    (re.compile(r"^\[info\].*Downloading \d+ format"), "Starting download"),
+    (re.compile(r"\[download\] Destination"), "Downloading"),
+    (re.compile(r"\[hlsnative\]|\[download\] Downloading fragment|frag \d+"), "Downloading stream"),
+    (re.compile(r"\[ExtractAudio\]|\[FixupM4a\]"), "Converting to MP3"),
+    (re.compile(r"\[ThumbnailsConvertor\]|\[Metadata\]|Writing video thumbnail"), "Preparing artwork"),
+    (re.compile(r"\[Exec\]|\[Artwork\]"), "Embedding artwork and tags"),
+    (re.compile(r"Deleting original file"), "Cleaning up"),
+)
+
+
+def describe_output_line(line):
+    text = line.strip()
+
+    if not text:
+        return None
+
+    match = PROGRESS_PATTERN.search(text)
+
+    if match:
+        percent = float(match.group("percent"))
+        parts = [f"Downloading {percent:.0f}%"]
+
+        if match.group("size"):
+            parts.append(f"of {match.group('size').strip()}")
+
+        if match.group("speed"):
+            parts.append(f"at {match.group('speed').strip()}")
+
+        if match.group("eta"):
+            parts.append(f"· {match.group('eta')} left")
+
+        return {"stage": "Downloading", "percent": percent, "message": " ".join(parts)}
+
+    if text.startswith("ERROR"):
+        return {"stage": "Error", "percent": None, "message": text}
+
+    if text.startswith("WARNING"):
+        return {"stage": None, "percent": None, "message": text[:160]}
+
+    for pattern, stage in STAGE_PATTERNS:
+        if pattern.search(text):
+            return {"stage": stage, "percent": None, "message": stage}
+
+    return None
+
+
+def run_streaming(command, cwd, on_line=None, cancel_event=None):
+    import signal
+
+    process = subprocess.Popen(
+        command, cwd=cwd, stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True, encoding="utf-8", errors="replace",
+        bufsize=1, **({"creationflags": subprocess.CREATE_NEW_PROCESS_GROUP} if os.name == "nt" else {"start_new_session": True}),
+    )
+    lines = []
+    buffer = ""
+
+    def consume(chunk):
+        nonlocal buffer
+        buffer += chunk
+
+        while True:
+            cut = min([i for i in (buffer.find("\n"), buffer.find("\r")) if i >= 0], default=-1)
+
+            if cut < 0:
+                break
+
+            line, buffer = buffer[:cut], buffer[cut + 1:]
+
+            if line.strip():
+                lines.append(line)
+
+                if on_line:
+                    on_line(line)
+
+    cancelled = False
+
+    while True:
+        if cancel_event is not None and cancel_event.is_set() and not cancelled:
+            cancelled = True
+
+            try:
+                if os.name == "nt":
+                    process.terminate()
+                else:
+                    os.killpg(process.pid, signal.SIGTERM)
+            except (OSError, ProcessLookupError):
+                pass
+
+        chunk = process.stdout.read(1) if process.stdout else ""
+
+        if chunk:
+            consume(chunk)
+        elif process.poll() is not None:
+            break
+
+    if buffer.strip():
+        lines.append(buffer)
+
+        if on_line:
+            on_line(buffer)
+
+    return (CANCELLED_RETURN_CODE if cancelled else process.returncode), lines
+
+
+def download_video(video, output_directory, output_template, script_directory, ffmpeg_path, capture=False, sleep_arguments=None, on_line=None, cancel_event=None):
     output_path = os.path.join(output_directory, output_template)
     fix_artwork_script = get_fix_artwork_script()
     sidecar_path = write_sidecar(video, output_directory)
@@ -476,7 +586,18 @@ def download_video(video, output_directory, output_template, script_directory, f
         video["url"],
     ]
 
-    if capture:
+    output_lines = []
+
+    if on_line is not None or cancel_event is not None:
+        return_code, output_lines = run_streaming(command, script_directory, on_line, cancel_event)
+        error_text = None
+
+        if return_code == CANCELLED_RETURN_CODE:
+            error_text = "Cancelled"
+        elif return_code != 0:
+            error_lines = [line for line in output_lines if "ERROR" in line] or output_lines[-3:]
+            error_text = " | ".join(line.strip() for line in error_lines[-3:]) if error_lines else f"yt-dlp exited with code {return_code}"
+    elif capture:
         process_result = subprocess.run(
             command, cwd=script_directory, capture_output=True, text=True, encoding="utf-8", errors="replace"
         )
@@ -494,12 +615,58 @@ def download_video(video, output_directory, output_template, script_directory, f
     if return_code != 0:
         remove_residual_thumbnails(output_directory, images_before, video.get("title"))
 
+        if return_code == CANCELLED_RETURN_CODE:
+            remove_partial_downloads(output_directory, video.get("title"), output_lines)
+
     try:
         os.remove(sidecar_path)
     except OSError:
         pass
 
-    return (return_code, error_text) if capture else return_code
+    return (return_code, error_text) if (capture or on_line is not None or cancel_event is not None) else return_code
+
+
+DESTINATION_PATTERN = re.compile(r"^\[(?:download|ExtractAudio|Metadata|EmbedThumbnail|ThumbnailsConvertor)\].*?(?:Destination|to):\s*(.+)$")
+
+
+def own_file_stems(output_lines, fallback_title=None):
+    stems = set()
+
+    for line in output_lines or ():
+        match = DESTINATION_PATTERN.match(line.strip())
+
+        if match:
+            path = match.group(1).strip().strip('"')
+            stem = os.path.splitext(os.path.basename(path))[0]
+
+            while os.path.splitext(stem)[1].lower() in (".part", ".ytdl", ".temp", ".f140", ".m4a", ".webm"):
+                stem = os.path.splitext(stem)[0]
+
+            stems.add(stem.lower())
+
+    if fallback_title:
+        stems.add(fallback_title.lower())
+
+    return stems
+
+
+def remove_partial_downloads(output_directory, title, output_lines=None):
+    if not os.path.isdir(output_directory):
+        return
+
+    stems = own_file_stems(output_lines, title)
+
+    if not stems:
+        return
+
+    for name in os.listdir(output_directory):
+        base = name.lower()
+
+        if any(base == stem or base.startswith(stem + ".") for stem in stems):
+            try:
+                os.remove(os.path.join(output_directory, name))
+            except OSError:
+                pass
 
 
 def process_download():

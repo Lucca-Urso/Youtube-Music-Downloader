@@ -468,3 +468,182 @@ def test_main_calls_process_download(monkeypatch):
     yt_downloader.main()
 
     assert called == [True]
+
+
+def test_describe_output_line():
+    progress = yt_downloader.describe_output_line("[download]  43.2% of    5.12MiB at    1.20MiB/s ETA 00:03")
+    assert progress == {"stage": "Downloading", "percent": 43.2, "message": "Downloading 43% of 5.12MiB at 1.20MiB/s · 00:03 left"}
+    assert yt_downloader.describe_output_line("[download]   7.0% of ~ 12.00MiB")["message"] == "Downloading 7% of 12.00MiB"
+    assert yt_downloader.describe_output_line("[ExtractAudio] Destination: a.mp3")["stage"] == "Converting to MP3"
+    assert yt_downloader.describe_output_line("[youtube] x: Downloading webpage")["stage"] == "Fetching track info"
+    assert yt_downloader.describe_output_line("[youtube] Sleeping 6.0 seconds ...")["stage"] == "Waiting before next request"
+    assert yt_downloader.describe_output_line("ERROR: nope")["stage"] == "Error"
+    assert yt_downloader.describe_output_line("WARNING: careful")["stage"] is None
+    assert yt_downloader.describe_output_line("   ") is None
+    assert yt_downloader.describe_output_line("unrelated text") is None
+
+
+@pytest.fixture
+def real_subprocess(monkeypatch):
+    import subprocess as real
+
+    from tests.conftest import REAL_RUN
+
+    monkeypatch.setattr(real, "run", REAL_RUN)
+    return real
+
+
+def test_run_streaming_collects_lines(fake_run):
+    import subprocess
+
+    monkeypatch_popen = subprocess.Popen
+    code, lines = yt_downloader.run_streaming(
+        [sys.executable, "-c", "import sys; print('one'); sys.stdout.write('two\\rthree\\n'); sys.exit(3)"], cwd="/tmp",
+        on_line=lambda line: None,
+    )
+
+    assert code == 3
+    assert lines == ["one", "two", "three"]
+    assert subprocess.Popen is monkeypatch_popen
+
+
+def test_run_streaming_cancels_running_process(fake_run):
+    import threading
+
+    cancel = threading.Event()
+    seen = []
+
+    def on_line(line):
+        seen.append(line)
+        cancel.set()
+
+    code, lines = yt_downloader.run_streaming(
+        [sys.executable, "-u", "-c", "import time, sys\nprint('started', flush=True)\ntime.sleep(30)\nprint('never')"],
+        cwd="/tmp", on_line=on_line, cancel_event=cancel,
+    )
+
+    assert code == yt_downloader.CANCELLED_RETURN_CODE
+    assert seen == ["started"]
+    assert "never" not in lines
+
+
+def test_download_video_streaming_reports_lines_and_cancel(tmp_path, monkeypatch):
+    import threading
+
+    lines = []
+    monkeypatch.setattr(yt_downloader, "run_streaming", lambda command, cwd, on_line, cancel_event: (on_line("[download] 50% of 1MiB") or (0, ["[download] 50% of 1MiB"])))
+
+    result = yt_downloader.download_video(VIDEO, str(tmp_path), "%(title)s.%(ext)s", "/dir", "/bin/ffmpeg", on_line=lines.append)
+
+    assert result == (0, None)
+    assert lines == ["[download] 50% of 1MiB"]
+
+    def cancelled_run(command, cwd, on_line, cancel_event):
+        (tmp_path / "Song.m4a.part").write_bytes(b"")
+        (tmp_path / "Song.jpg").write_bytes(b"")
+        return yt_downloader.CANCELLED_RETURN_CODE, [f"[download] Destination: {tmp_path}/Song.m4a", "[download] 10%"]
+
+    monkeypatch.setattr(yt_downloader, "run_streaming", cancelled_run)
+    (tmp_path / "Other.mp3").write_bytes(b"")
+
+    result = yt_downloader.download_video(VIDEO, str(tmp_path), "%(title)s.%(ext)s", "/dir", "/bin/ffmpeg", cancel_event=threading.Event())
+
+    assert result == (yt_downloader.CANCELLED_RETURN_CODE, "Cancelled")
+    assert sorted(os.listdir(tmp_path)) == ["Other.mp3"]
+
+    monkeypatch.setattr(yt_downloader, "run_streaming", lambda *a, **k: (1, ["WARNING: x", "ERROR: bad"]))
+    assert yt_downloader.download_video(VIDEO, str(tmp_path), "%(title)s.%(ext)s", "/dir", "/bin/ffmpeg", on_line=lambda _: None) == (1, "ERROR: bad")
+
+    monkeypatch.setattr(yt_downloader, "run_streaming", lambda *a, **k: (2, []))
+    assert yt_downloader.download_video(VIDEO, str(tmp_path), "%(title)s.%(ext)s", "/dir", "/bin/ffmpeg", on_line=lambda _: None)[1] == "yt-dlp exited with code 2"
+
+
+def test_remove_partial_downloads_edge_cases(tmp_path):
+    yt_downloader.remove_partial_downloads(str(tmp_path / "missing"), "x")
+    yt_downloader.remove_partial_downloads(str(tmp_path), None)
+    (tmp_path / "Song.webm").write_bytes(b"")
+    (tmp_path / "Songbird.mp3").write_bytes(b"")
+    (tmp_path / "Unrelated Thing.part").write_bytes(b"")
+
+    yt_downloader.remove_partial_downloads(str(tmp_path), "Song")
+
+    assert sorted(os.listdir(tmp_path)) == ["Songbird.mp3", "Unrelated Thing.part"]
+
+
+def test_run_streaming_handles_trailing_text_and_kill_failures(fake_run, monkeypatch):
+    import threading
+
+    code, lines = yt_downloader.run_streaming([sys.executable, "-c", "import sys; sys.stdout.write('tail without newline')"], cwd="/tmp")
+    assert (code, lines) == (0, ["tail without newline"])
+
+    monkeypatch.setattr(os, "killpg", lambda *a: (_ for _ in ()).throw(ProcessLookupError()))
+    cancel = threading.Event()
+    cancel.set()
+    code, _ = yt_downloader.run_streaming([sys.executable, "-c", "print('x')"], cwd="/tmp", cancel_event=cancel)
+    assert code == yt_downloader.CANCELLED_RETURN_CODE
+
+
+def test_run_streaming_on_windows_uses_terminate(fake_run, monkeypatch):
+    import subprocess
+    import threading
+
+    monkeypatch.setattr(os, "name", "nt")
+    monkeypatch.setattr(subprocess, "CREATE_NEW_PROCESS_GROUP", 0x200, raising=False)
+    real_popen = subprocess.Popen
+    terminated = []
+
+    class Fake:
+        def __init__(self, command, **kwargs):
+            assert kwargs.get("creationflags") == 0x200
+            self.stdout = __import__("io").StringIO("line\n")
+            self.returncode = None
+            self.polls = 0
+
+        def poll(self):
+            self.polls += 1
+            self.returncode = 0 if self.polls > 1 else None
+            return self.returncode
+
+        def terminate(self):
+            terminated.append(True)
+
+    monkeypatch.setattr(subprocess, "Popen", Fake)
+    cancel = threading.Event()
+    cancel.set()
+
+    code, lines = yt_downloader.run_streaming(["x"], cwd="/tmp", cancel_event=cancel)
+
+    assert terminated == [True]
+    assert code == yt_downloader.CANCELLED_RETURN_CODE
+    assert lines == ["line"]
+    assert subprocess.Popen is Fake
+    monkeypatch.setattr(subprocess, "Popen", real_popen)
+
+
+def test_remove_partial_downloads_ignores_unremovable(tmp_path, monkeypatch):
+    (tmp_path / "Song.webm").write_bytes(b"")
+    monkeypatch.setattr(os, "remove", lambda _: (_ for _ in ()).throw(OSError("locked")))
+
+    yt_downloader.remove_partial_downloads(str(tmp_path), "Song")
+
+    assert os.path.exists(tmp_path / "Song.webm")
+
+
+def test_remove_partial_downloads_uses_destinations_from_output(tmp_path):
+    (tmp_path / "Old.mp3").write_bytes(b"")
+    (tmp_path / "Neighbour Finished.mp3").write_bytes(b"")
+    (tmp_path / "Real Title.mp3").write_bytes(b"")
+    (tmp_path / "Real Title.m4a.part").write_bytes(b"")
+    (tmp_path / "Real Title.jpg").write_bytes(b"")
+    lines = [
+        f"[download] Destination: {tmp_path}/Real Title.m4a",
+        f"[ExtractAudio] Destination: {tmp_path}/Real Title.mp3",
+        "[download]  10% of 1MiB",
+    ]
+
+    assert yt_downloader.own_file_stems(lines, "t0") == {"real title", "t0"}
+    yt_downloader.remove_partial_downloads(str(tmp_path), "t0", lines)
+
+    assert sorted(os.listdir(tmp_path)) == ["Neighbour Finished.mp3", "Old.mp3"]
+    yt_downloader.remove_partial_downloads(str(tmp_path), None, [])
+    assert len(os.listdir(tmp_path)) == 2
