@@ -5,6 +5,7 @@ import LinkList, { detectProvider } from '../components/LinkList'
 import TrackList from '../components/TrackList'
 import DownloadRunner from '../components/DownloadRunner'
 import RekordboxPlan from '../components/RekordboxPlan'
+import PlaylistPicker from '../components/PlaylistPicker'
 import Tutorial, { TutorialButton, useTutorial } from '../components/Tutorial'
 import { usePolling } from '../hooks/usePolling'
 import { useSetToggle } from '../hooks/useSetToggle'
@@ -84,6 +85,8 @@ export default function Synchronizer({ onBack, onSetup }) {
   const [deleteArmed, setDeleteArmed] = useState(false)
   const [deleteResults, setDeleteResults] = useState(null)
   const [plan, setPlan] = useState(null)
+  const [rekordboxPlaylist, setRekordboxPlaylist] = useState(null)
+  const [pickNext, setPickNext] = useState('plan')
   const [sync, setSync] = usePolling('get_sync_status', step === 'analyzing')
   const [chain] = usePolling('get_chain_status', step === 'planning')
   const tutorial = useTutorial()
@@ -131,10 +134,27 @@ export default function Synchronizer({ onBack, onSetup }) {
       setSync(null)
       await call('start_chain', validLinks, folder, null)
     } else {
-      setStep('loading')
-      const result = await call('rekordbox_sync_plan', folder, null)
-      setPlan(result)
-      setStep('rekordbox')
+      setPickNext('plan')
+      setStep('pick')
+    }
+  }
+
+  const planWithPlaylist = async (playlist) => {
+    setStep('loading')
+    const result = await call('rekordbox_sync_plan', folder || sync?.folder, playlist)
+    setPlan(result)
+    setStep('rekordbox')
+  }
+
+  const confirmPlaylist = async (playlist) => {
+    setRekordboxPlaylist(playlist)
+    if (pickNext === 'plan') {
+      await planWithPlaylist(playlist)
+    } else if (pickNext === 'download') {
+      setStep('downloading')
+    } else {
+      setStep('planning')
+      await call('start_chain_download', [], true, playlist)
     }
   }
 
@@ -151,9 +171,18 @@ export default function Synchronizer({ onBack, onSetup }) {
     orphans.clear()
   }
 
-  const continueToRekordbox = async () => {
-    setStep('planning')
-    await call('start_chain_download', [], true)
+  const continueToRekordbox = () => {
+    setPickNext('skip')
+    setStep('pick')
+  }
+
+  const startDownloads = () => {
+    if (toRekordbox) {
+      setPickNext('download')
+      setStep('pick')
+    } else {
+      setStep('downloading')
+    }
   }
 
   const reset = () => {
@@ -166,6 +195,7 @@ export default function Synchronizer({ onBack, onSetup }) {
     setPlan(null)
     setSync(null)
     setDeleteResults(null)
+    setRekordboxPlaylist(null)
   }
 
   const missingKey = (m) => m.spotify_id || m.id
@@ -377,7 +407,7 @@ export default function Synchronizer({ onBack, onSetup }) {
                 </Button>
               )}
               {selectedVideos.length > 0 && (
-                <Button onClick={() => setStep('downloading')}>
+                <Button onClick={startDownloads}>
                   Download {selectedVideos.length} {selectedVideos.length === 1 ? 'track' : 'tracks'}
                 </Button>
               )}
@@ -392,7 +422,7 @@ export default function Synchronizer({ onBack, onSetup }) {
           playlistName={null}
           outputDirectory={sync.folder}
           operation="sync"
-          starter={() => call('start_chain_download', selectedVideos, toRekordbox)}
+          starter={() => call('start_chain_download', selectedVideos, toRekordbox, rekordboxPlaylist)}
           onReset={reset}
           resetLabel="New sync"
           doneActions={
@@ -402,6 +432,15 @@ export default function Synchronizer({ onBack, onSetup }) {
               <Button onClick={reset}>New sync</Button>
             )
           }
+        />
+      )}
+
+      {step === 'pick' && (
+        <PlaylistPicker
+          folder={folder || sync?.folder}
+          onConfirm={confirmPlaylist}
+          onBack={() => setStep(fromProviders ? 'results' : 'setup')}
+          confirmLabel={pickNext === 'download' ? 'Continue to download' : 'Continue'}
         />
       )}
 

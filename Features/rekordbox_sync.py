@@ -9,6 +9,37 @@ def normalize_path(path):
     return os.path.normcase(os.path.normpath(os.path.abspath(str(path))))
 
 
+def read_audio_details(path):
+    from mutagen.mp3 import MP3
+
+    details = {"album": "", "genre": "", "year": None, "track_number": None, "length": None, "bitrate": None, "sample_rate": None}
+
+    try:
+        audio = MP3(path)
+    except Exception:
+        return details
+
+    tags = audio.tags or {}
+
+    def text(frame_id):
+        frames = tags.getall(frame_id) if tags else []
+        return str(frames[0].text[0]).strip() if frames and frames[0].text else ""
+
+    details["album"] = text("TALB")
+    details["genre"] = text("TCON")
+    year = text("TDRC")[:4]
+    details["year"] = int(year) if year.isdigit() else None
+    track = text("TRCK").split("/")[0]
+    details["track_number"] = int(track) if track.isdigit() else None
+
+    if audio.info:
+        details["length"] = int(round(audio.info.length)) if audio.info.length else None
+        details["bitrate"] = int(audio.info.bitrate / 1000) if audio.info.bitrate else None
+        details["sample_rate"] = audio.info.sample_rate or None
+
+    return details
+
+
 def list_local_tracks(folder):
     import library
 
@@ -26,10 +57,44 @@ def list_local_tracks(folder):
                 info, _ = library.read_file(path)
                 entry["title"] = info["title"] or entry["title"]
                 entry["artist"] = info["artist"]
+                entry.update(read_audio_details(path))
 
             tracks.append(entry)
 
     return tracks
+
+
+def find_or_create(db, getter, adder, name):
+    if not name:
+        return None
+
+    existing = next((row for row in getter(Name=name)), None)
+    return existing or adder(name)
+
+
+def content_fields(db, track):
+    fields = {"Title": track["title"]}
+    artist = find_or_create(db, db.get_artist, db.add_artist, track.get("artist"))
+    genre = find_or_create(db, db.get_genre, db.add_genre, track.get("genre"))
+    album = None
+
+    if track.get("album"):
+        album = next((row for row in db.get_album(Name=track["album"])), None) or db.add_album(track["album"], artist=artist)
+
+    if artist is not None:
+        fields["ArtistID"] = artist.ID
+
+    if album is not None:
+        fields["AlbumID"] = album.ID
+
+    if genre is not None:
+        fields["GenreID"] = genre.ID
+
+    for key, column in (("year", "ReleaseYear"), ("track_number", "TrackNo"), ("length", "Length"), ("bitrate", "BitRate"), ("sample_rate", "SampleRate")):
+        if track.get(key):
+            fields[column] = track[key]
+
+    return fields
 
 
 def playlist_name_for(folder):
@@ -142,7 +207,7 @@ def apply_sync(db, plan, add_paths, remove_song_ids, backup_root=None):
             content = collection.get(key)
 
             if content is None:
-                content = db.add_content(track["path"], Title=track["title"])
+                content = db.add_content(track["path"], **content_fields(db, track))
                 collection[key] = content
 
             db.add_to_playlist(playlist, content)

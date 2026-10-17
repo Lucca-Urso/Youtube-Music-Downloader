@@ -57,13 +57,14 @@ def test_chain_download_then_rekordbox_plan(api, project_dir, monkeypatch, tmp_p
     plan = {"playlist": "Mix", "exists": False, "folder": str(folder), "running": False, "add": [], "keep": 0, "remove": []}
     monkeypatch.setattr(api, "rekordbox_sync_plan", lambda f, name: {**plan, "folder": f, "playlist": name})
 
-    assert api.start_chain_download([{"id": "v1", "title": "Song", "url": "u", "source": "youtube"}]) == str(folder)
+    assert api.start_chain_download([{"id": "v1"}]) == {"error": "Choose or name the RekordBox playlist first."}
+    assert api.start_chain_download([{"id": "v1", "title": "Song", "url": "u", "source": "youtube"}], True, " House ") == str(folder)
     status = api.get_chain_status()
 
     assert status["running"] is False
     assert status["stage"] == "review"
     assert status["rekordbox"]["folder"] == str(folder)
-    assert status["rekordbox"]["playlist"] == "Mix"
+    assert status["rekordbox"]["playlist"] == "House"
     assert status["download"]["items"][0]["ok"] is True
     assert status["download"]["running"] is False
     run = history.list_runs()[0]
@@ -86,9 +87,27 @@ def test_chain_reports_rekordbox_plan_error(api, project_dir, monkeypatch, tmp_p
     api._sync.update(folder=str(tmp_path), playlist="Mix")
     monkeypatch.setattr(api, "rekordbox_sync_plan", lambda f, name: (_ for _ in ()).throw(RuntimeError("db locked")))
 
-    api.start_chain_download([])
+    api.start_chain_download([], True, "Mix")
     status = api.get_chain_status()
 
     assert status["error"] == "db locked"
     assert status["stage"] == "planning"
     assert history.list_runs()[0]["status"] == "failed"
+
+
+def test_rekordbox_playlists_lists_names_and_suggests_folder_match(api, monkeypatch, tmp_path):
+    import rekordbox_playlist_creator as rpc
+
+    playlists = [SimpleNamespace(Name="Techno", SmartList=None), SimpleNamespace(Name="house", SmartList=None),
+                 SimpleNamespace(Name="Smart", SmartList="<x/>"), SimpleNamespace(Name=None, SmartList=None)]
+    monkeypatch.setattr(rpc, "open_database", lambda: SimpleNamespace(get_playlist=lambda: iter(playlists), close=lambda: None))
+
+    result = api.rekordbox_playlists(str(tmp_path / "House_01_01"))
+
+    assert result == {"playlists": ["house", "Techno"], "suggestion": "house", "exists": True}
+    assert api.rekordbox_playlists(str(tmp_path / "Brand New"))["exists"] is False
+    assert api.rekordbox_playlists()["suggestion"] is None
+
+    api._rekordbox = None
+    monkeypatch.setattr(rpc, "open_database", lambda: (_ for _ in ()).throw(FileNotFoundError("no db")))
+    assert "Could not open" in api.rekordbox_playlists()["error"]

@@ -82,7 +82,7 @@ def test_start_download_directories(api, project_dir, monkeypatch):
     monkeypatch.setattr(yt_downloader, "get_today", lambda: "01_01")
 
     assert api.start_download([VIDEO]) == str(project_dir / "Downloads")
-    assert api.start_download([VIDEO], playlist_name="Mix") == str(project_dir / "Downloads" / "Mix_01_01")
+    assert api.start_download([VIDEO], playlist_name="Mix") == str(project_dir / "Downloads" / "Mix")
     custom = str(project_dir / "custom")
     assert api.start_download([VIDEO], output_directory=custom) == custom
     assert os.path.isdir(custom)
@@ -477,7 +477,13 @@ def test_rekordbox_analyze_and_create(api, project_dir, monkeypatch):
     second_db = FakeDB([FakeContent("Alpha")], names=["Old"])
     prepare_rekordbox(monkeypatch, second_db)
     api.rekordbox_analyze("/source")
+    assert first_db.closed is False
+    assert api._rekordbox["db"] is first_db
+
+    first_db.get_playlist = lambda: (_ for _ in ()).throw(RuntimeError("session closed"))
+    api.rekordbox_analyze("/source")
     assert first_db.closed is True
+    assert api._rekordbox["db"] is second_db
 
     created = api.rekordbox_create(["New", "Old"])
 
@@ -588,8 +594,12 @@ def test_rekordbox_sync_guards(api, monkeypatch, tmp_path):
     assert result["running"] is True
     assert "RekordBox is running" in api.rekordbox_sync_apply([], [])["error"]
 
-    api._rekordbox = {"db": SimpleNamespace(close=lambda: (_ for _ in ()).throw(RuntimeError("x")))}
-    api._open_rekordbox()
+    broken = SimpleNamespace(
+        get_playlist=lambda: (_ for _ in ()).throw(RuntimeError("closed")),
+        close=lambda: (_ for _ in ()).throw(RuntimeError("x")),
+    )
+    api._rekordbox = {"db": broken}
+    assert api._open_rekordbox() is not broken
 
 
 def test_history_passthrough(api, project_dir):
@@ -709,7 +719,7 @@ def test_start_download_sanitizes_playlist_folder(api, project_dir, monkeypatch)
     monkeypatch.setattr(api, "_download_worker", lambda *_: None)
     monkeypatch.setattr(yt_downloader, "get_today", lambda: "01_01")
 
-    assert api.start_download([VIDEO], playlist_name="A/B: Mix?") == str(project_dir / "Downloads" / "A B Mix_01_01")
+    assert api.start_download([VIDEO], playlist_name="A/B: Mix?") == str(project_dir / "Downloads" / "A B Mix")
 
 
 def test_analysis_with_only_invalid_url_fails(api, project_dir):

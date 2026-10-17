@@ -1,10 +1,12 @@
 import { useEffect, useState } from 'react'
 import { call } from '../api'
-import { Button, Card, ErrorBox, Notice, PageHeader, ProgressCard, SelectionHeader } from '../components/ui'
+import { Button, Card, ErrorBox, Notice, PageHeader, ProgressCard, SelectionHeader, Spinner } from '../components/ui'
 import LinkList, { detectProvider } from '../components/LinkList'
 import TrackList from '../components/TrackList'
 import ScanFolders from '../components/ScanFolders'
 import DownloadRunner from '../components/DownloadRunner'
+import PlaylistPicker from '../components/PlaylistPicker'
+import RekordboxPlan from '../components/RekordboxPlan'
 import Tutorial, { TutorialButton, useTutorial } from '../components/Tutorial'
 import { usePolling } from '../hooks/usePolling'
 import { useSetToggle } from '../hooks/useSetToggle'
@@ -18,6 +20,9 @@ export default function Downloader({ onBack, onSetup }) {
   const checked = useSetToggle()
   const [error, setError] = useState(null)
   const [showDuplicates, setShowDuplicates] = useState(false)
+  const [folderName, setFolderName] = useState('')
+  const [outputDir, setOutputDir] = useState(null)
+  const [plan, setPlan] = useState(null)
   const [spotify] = useSpotifyReady()
   const [status] = usePolling('get_analysis_status', step === 'analyzing')
   const tutorial = useTutorial()
@@ -35,6 +40,7 @@ export default function Downloader({ onBack, onSetup }) {
       setStep('setup')
     } else {
       checked.replace(status.matched.filter((v) => !v.duplicate).map((v) => v.id))
+      setFolderName(status.sources.length === 1 && status.playlist ? status.playlist : '')
       setStep('select')
     }
   }, [status, step])
@@ -49,6 +55,15 @@ export default function Downloader({ onBack, onSetup }) {
     setStep('setup')
     setLinks([''])
     setError(null)
+    setPlan(null)
+    setOutputDir(null)
+  }
+
+  const planRekordbox = async (playlist) => {
+    setStep('planning')
+    const result = await call('rekordbox_sync_plan', outputDir, playlist)
+    setPlan(result)
+    setStep('rekordbox')
   }
 
   const operation = validLinks.every((l) => detectProvider(l) === 'youtube') ? 'youtube' : 'spotify'
@@ -170,6 +185,17 @@ export default function Downloader({ onBack, onSetup }) {
             </Card>
           )}
 
+          <Card className="p-6">
+            <label className="mb-1.5 block text-[13px] font-medium text-zinc-400">Folder name inside Downloads</label>
+            <input
+              value={folderName}
+              onChange={(e) => setFolderName(e.target.value)}
+              placeholder="e.g. Melodic Trance"
+              className="w-full rounded-xl border border-white/[0.1] bg-black/40 px-4 py-3 text-sm text-zinc-100 placeholder-zinc-600 outline-none focus:border-[#0a84ff]"
+            />
+            <p className="mt-2 text-xs text-zinc-600">Leave empty to save directly in Downloads. This name is also suggested for the RekordBox playlist.</p>
+          </Card>
+
           <div className="flex items-center justify-between">
             <Button variant="ghost" onClick={reset}>
               Back
@@ -184,11 +210,33 @@ export default function Downloader({ onBack, onSetup }) {
       {step === 'downloading' && status && (
         <DownloadRunner
           videos={status.matched.filter((v) => checked.has(v.id))}
-          playlistName={status.sources.length === 1 ? status.playlist : 'Mixed links'}
+          playlistName={folderName.trim() || null}
           operation={operation}
           onReset={reset}
+          onDone={(s) => setOutputDir(s.output_directory)}
+          doneActions={
+            <>
+              <Button variant="secondary" onClick={reset}>
+                New download
+              </Button>
+              <Button onClick={() => setStep('pick')}>Add to a RekordBox playlist</Button>
+            </>
+          }
         />
       )}
+
+      {step === 'pick' && (
+        <PlaylistPicker folder={outputDir} onConfirm={planRekordbox} onBack={reset} backLabel="Done" />
+      )}
+
+      {step === 'planning' && (
+        <div className="flex flex-1 flex-col items-center justify-center gap-4 pb-24">
+          <Spinner className="h-8 w-8" />
+          <p className="text-sm text-zinc-400">Comparing the folder with your RekordBox collection...</p>
+        </div>
+      )}
+
+      {step === 'rekordbox' && <RekordboxPlan plan={plan} onBack={reset} backLabel="New download" />}
     </div>
   )
 }

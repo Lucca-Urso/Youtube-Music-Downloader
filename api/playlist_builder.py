@@ -25,14 +25,20 @@ class PlaylistBuilderApi:
         }
 
     def _open_rekordbox(self):
-        if self._rekordbox is not None:
+        current = (self._rekordbox or {}).get("db")
+
+        if current is not None:
             try:
-                self._rekordbox["db"].close()
+                current.get_playlist()
+                self._rekordbox = {"db": current}
+                return current
             except Exception:
-                pass
+                try:
+                    current.close()
+                except Exception:
+                    pass
 
-            self._rekordbox = None
-
+        self._rekordbox = None
         return rpc.open_database()
 
     def rekordbox_analyze(self, source_path):
@@ -93,6 +99,22 @@ class PlaylistBuilderApi:
 
         history.finish_run(run_id, "completed")
         return {"created": created}
+
+    def rekordbox_playlists(self, folder=None):
+        try:
+            db = self._open_rekordbox()
+        except Exception as error:
+            return {"error": f"Could not open the RekordBox database: {error}"}
+
+        self._rekordbox = {"db": db}
+        names = sorted(
+            {p.Name for p in db.get_playlist() if p.Name and not getattr(p, "SmartList", None)},
+            key=str.lower,
+        )
+        suggestion = rekordbox_sync.playlist_name_for(folder) if folder else None
+        match = next((name for name in names if suggestion and name.lower() == suggestion.lower()), None)
+
+        return {"playlists": names, "suggestion": match or suggestion, "exists": match is not None}
 
     def rekordbox_sync_plan(self, folder, playlist_name=None):
         if not folder or not os.path.isdir(folder):

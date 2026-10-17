@@ -33,19 +33,22 @@ class ChainApi:
         self._chain.reset(running=True, stage="analyzing", folder=folder)
         return self.start_sync_analysis(urls, folder or None, default_sync_folder, scan_folders)
 
-    def start_chain_download(self, videos, rekordbox=True):
+    def start_chain_download(self, videos, rekordbox=True, rekordbox_playlist=None):
         folder = self._sync.get("folder")
         playlist = self._sync.get("playlist")
 
         if not folder:
             return {"error": "Run the analysis first."}
 
+        if rekordbox and not (rekordbox_playlist or "").strip():
+            return {"error": "Choose or name the RekordBox playlist first."}
+
         self._chain.reset(running=True, stage="downloading", folder=folder, playlist=playlist)
         self._download.reset(running=True, total=len(videos), output_directory=folder)
-        base.start_thread(self._chain_worker, videos, folder, playlist, rekordbox)
+        base.start_thread(self._chain_worker, videos, folder, playlist, rekordbox, (rekordbox_playlist or "").strip())
         return folder
 
-    def _chain_worker(self, videos, folder, playlist, rekordbox):
+    def _chain_worker(self, videos, folder, playlist, rekordbox, rekordbox_playlist=None):
         status = self._chain
 
         def work(context):
@@ -58,7 +61,7 @@ class ChainApi:
 
             if rekordbox:
                 status.update(stage="planning")
-                status.update(rekordbox=self.rekordbox_sync_plan(folder, playlist))
+                status.update(rekordbox=self.rekordbox_sync_plan(folder, rekordbox_playlist))
 
             status.update(stage="review")
 

@@ -13,7 +13,7 @@ export const TUTORIALS = {
     steps: [
       'Paste one or more links. The badge shows which service each link belongs to.',
       'Turn on "Scan Downloads for duplicates" to skip tracks you already have.',
-      'Untick anything you do not want, then press Download.',
+      'Untick anything you do not want, name the folder, then press Download. Afterwards you can add the folder to a RekordBox playlist.',
       'Tracks missing on one service are searched on the others automatically.',
     ],
     privacy: [PRIVACY.youtube, PRIVACY.spotify, PRIVACY.soundcloud],
@@ -25,7 +25,7 @@ export const TUTORIALS = {
       'Pick what should stay in sync: a folder on this computer or a RekordBox playlist.',
       'Pick where the music comes from: online links or a local folder.',
       'Review what is missing and what is extra. Nothing is downloaded, deleted or written without your confirmation.',
-      'When the destination is RekordBox, files go to a Downloads folder first and only the playlist entries change. Your RekordBox collection is never touched.',
+      'When the destination is RekordBox, you pick which playlist mirrors the folder: an existing one or a new one you name. Only playlist entries change; your collection is never touched.',
     ],
     privacy: [PRIVACY.youtube, PRIVACY.spotify, PRIVACY.soundcloud],
   },

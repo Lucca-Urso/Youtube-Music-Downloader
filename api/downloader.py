@@ -129,7 +129,7 @@ class DownloaderApi:
         elif playlist_name:
             from api.chain import safe_folder_name
 
-            output_directory = os.path.join(downloads_directory, f"{safe_folder_name(playlist_name)}_{yt_downloader.get_today()}")
+            output_directory = os.path.join(downloads_directory, safe_folder_name(playlist_name))
             os.makedirs(output_directory, exist_ok=True)
         else:
             output_directory = downloads_directory

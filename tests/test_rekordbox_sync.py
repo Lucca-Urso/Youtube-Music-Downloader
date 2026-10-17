@@ -28,6 +28,12 @@ class FakePlaylist:
         self.SmartList = smart
 
 
+class FakeRow:
+    def __init__(self, row_id, name):
+        self.ID = row_id
+        self.Name = name
+
+
 class FakeDB:
     def __init__(self, db_directory, contents=(), playlists=(), songs=()):
         self.db_directory = db_directory
@@ -37,6 +43,31 @@ class FakeDB:
         self.commits = 0
         self.fail_add_content = False
         self.fail_remove = False
+        self.artists = []
+        self.albums = []
+        self.genres = []
+        self.added_fields = []
+
+    def get_artist(self, Name=None):
+        return [a for a in self.artists if a.Name == Name]
+
+    def add_artist(self, name):
+        self.artists.append(FakeRow(len(self.artists) + 1, name))
+        return self.artists[-1]
+
+    def get_album(self, Name=None):
+        return [a for a in self.albums if a.Name == Name]
+
+    def add_album(self, name, artist=None):
+        self.albums.append(FakeRow(len(self.albums) + 10, name))
+        return self.albums[-1]
+
+    def get_genre(self, Name=None):
+        return [g for g in self.genres if g.Name == Name]
+
+    def add_genre(self, name):
+        self.genres.append(FakeRow(len(self.genres) + 100, name))
+        return self.genres[-1]
 
     def get_content(self):
         return iter(self.contents)
@@ -56,6 +87,7 @@ class FakeDB:
         if self.fail_add_content:
             raise ValueError("unsupported file")
 
+        self.added_fields.append(kwargs)
         content = FakeContent(len(self.contents) + 500, str(path), kwargs.get("Title", ""))
         self.contents.append(content)
         return content
@@ -193,3 +225,49 @@ def test_apply_sync_without_playlist_and_no_additions_removes_nothing(music, tmp
     result = rekordbox_sync.apply_sync(db, plan, [], [1])
 
     assert result == {"backup": None, "created": False, "added": [], "removed": [], "errors": []}
+
+
+def test_read_audio_details_and_content_fields(make_mp3, tmp_path):
+    from mutagen.id3 import TALB, TCON, TDRC, TRCK
+    from mutagen.mp3 import MP3
+
+    path = make_mp3("rich", title="Song", artist="Artist A")
+    audio = MP3(path)
+    audio.tags.add(TALB(encoding=3, text=["Album X"]))
+    audio.tags.add(TCON(encoding=3, text=["Trance"]))
+    audio.tags.add(TDRC(encoding=3, text=["2021-05-01"]))
+    audio.tags.add(TRCK(encoding=3, text=["3/12"]))
+    audio.save(v2_version=3)
+
+    details = rekordbox_sync.read_audio_details(path)
+    assert details["album"] == "Album X"
+    assert details["genre"] == "Trance"
+    assert details["year"] == 2021
+    assert details["track_number"] == 3
+    assert details["sample_rate"] == 44100
+    assert details["length"] == 0
+
+    broken = tmp_path / "broken.mp3"
+    broken.write_bytes(b"x")
+    assert rekordbox_sync.read_audio_details(str(broken))["album"] == ""
+
+    db = FakeDB(str(tmp_path))
+    track = {"title": "Song", "artist": "Artist A", "album": "Album X", "genre": "Trance", "year": 2021, "track_number": 3, "length": 300, "bitrate": 320, "sample_rate": 44100}
+
+    fields = rekordbox_sync.content_fields(db, track)
+
+    assert fields == {"Title": "Song", "ArtistID": 1, "AlbumID": 10, "GenreID": 100, "ReleaseYear": 2021, "TrackNo": 3, "Length": 300, "BitRate": 320, "SampleRate": 44100}
+    assert rekordbox_sync.content_fields(db, track)["ArtistID"] == 1
+    assert len(db.artists) == 1 and len(db.albums) == 1 and len(db.genres) == 1
+    assert rekordbox_sync.content_fields(db, {"title": "Bare"}) == {"Title": "Bare"}
+
+
+def test_apply_sync_adds_content_with_metadata(music, tmp_path):
+    db = FakeDB(str(tmp_path))
+    plan = rekordbox_sync.plan_sync(db, str(music))
+
+    rekordbox_sync.apply_sync(db, plan, [str(music / "a.mp3")], [])
+
+    assert db.added_fields[0]["Title"] == "Alpha"
+    assert db.added_fields[0]["ArtistID"] == 1
+    assert db.artists[0].Name == "Artist A"
