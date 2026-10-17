@@ -12,7 +12,7 @@ import { usePolling } from '../hooks/usePolling'
 import { useSetToggle } from '../hooks/useSetToggle'
 import { useSpotifyReady } from '../hooks/useSpotifyReady'
 
-export default function Downloader({ onBack, onSetup }) {
+export default function Downloader({ jobId = null, onBack, onSetup }) {
   const [step, setStep] = useState('setup')
   const [links, setLinks] = useState([''])
   const [scanEnabled, setScanEnabled] = useState(false)
@@ -24,7 +24,7 @@ export default function Downloader({ onBack, onSetup }) {
   const [outputDir, setOutputDir] = useState(null)
   const [plan, setPlan] = useState(null)
   const [spotify] = useSpotifyReady()
-  const [status] = usePolling('get_analysis_status', step === 'analyzing')
+  const [status] = usePolling('get_analysis_status', step === 'analyzing', 700, jobId)
   const tutorial = useTutorial()
 
   const validLinks = links.map((l) => l.trim()).filter((l) => l && detectProvider(l))
@@ -48,7 +48,7 @@ export default function Downloader({ onBack, onSetup }) {
   const analyze = async () => {
     setError(null)
     setStep('analyzing')
-    await call('start_analysis', validLinks, scanEnabled ? [...selectedFolders] : null)
+    await call('start_analysis', validLinks, scanEnabled ? [...selectedFolders] : null, jobId)
   }
 
   const reset = () => {
@@ -77,6 +77,7 @@ export default function Downloader({ onBack, onSetup }) {
         title="Downloader"
         subtitle="MP3 with embedded artwork from YouTube, Spotify or SoundCloud"
         onBack={onBack}
+        backLabel="Home"
         action={<TutorialButton onClick={tutorial.toggle} open={tutorial.open} />}
       />
       <Tutorial id="downloader" open={tutorial.open} onClose={tutorial.close} />
@@ -209,6 +210,7 @@ export default function Downloader({ onBack, onSetup }) {
 
       {step === 'downloading' && status && (
         <DownloadRunner
+          jobId={jobId}
           videos={status.matched.filter((v) => checked.has(v.id))}
           playlistName={folderName.trim() || null}
           operation={operation}

@@ -560,7 +560,8 @@ def test_rekordbox_sync_plan_and_apply(api, project_dir, monkeypatch, tmp_path):
     assert result["remove"][0]["song_id"] == 1
     assert result["keep"] == 0
 
-    applied = api.rekordbox_sync_apply([str(folder / "a.mp3")], [1])
+    assert "Another operation" in api.rekordbox_sync_apply([], [], str(tmp_path / "elsewhere"))["error"]
+    applied = api.rekordbox_sync_apply([str(folder / "a.mp3")], [1], str(folder))
 
     assert applied["created"] is True
     assert applied["added"] == 1

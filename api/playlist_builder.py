@@ -138,9 +138,12 @@ class PlaylistBuilderApi:
             "remove": [{"song_id": s["song_id"], "path": s["path"], "title": s["title"], "artist": s["artist"]} for s in plan["remove"]],
         }
 
-    def rekordbox_sync_apply(self, add_paths, remove_song_ids):
+    def rekordbox_sync_apply(self, add_paths, remove_song_ids, folder=None):
         if self._rekordbox is None or "plan" not in self._rekordbox:
             return {"error": "Nothing planned yet."}
+
+        if folder and os.path.normpath(self._rekordbox["plan"]["folder"]) != os.path.normpath(folder):
+            return {"error": "Another operation refreshed the RekordBox plan. Go back and review this folder again."}
 
         if rpc.rekordbox_is_running():
             return {"error": "RekordBox is running. Close it before writing to the database."}

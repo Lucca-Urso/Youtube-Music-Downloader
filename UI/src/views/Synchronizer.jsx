@@ -72,7 +72,7 @@ function FolderPicker({ folder, onPick, hint }) {
   )
 }
 
-export default function Synchronizer({ onBack, onSetup }) {
+export default function Synchronizer({ jobId = null, onBack, onSetup }) {
   const [step, setStep] = useState('destination')
   const [destination, setDestination] = useState(null)
   const [source, setSource] = useState(null)
@@ -87,8 +87,8 @@ export default function Synchronizer({ onBack, onSetup }) {
   const [plan, setPlan] = useState(null)
   const [rekordboxPlaylist, setRekordboxPlaylist] = useState(null)
   const [pickNext, setPickNext] = useState('plan')
-  const [sync, setSync] = usePolling('get_sync_status', step === 'analyzing')
-  const [chain] = usePolling('get_chain_status', step === 'planning')
+  const [sync, setSync] = usePolling('get_sync_status', step === 'analyzing', 700, jobId)
+  const [chain] = usePolling('get_chain_status', step === 'planning', 700, jobId)
   const tutorial = useTutorial()
 
   const validLinks = links.map((l) => l.trim()).filter((l) => l && detectProvider(l))
@@ -132,7 +132,7 @@ export default function Synchronizer({ onBack, onSetup }) {
     if (fromProviders) {
       setStep('analyzing')
       setSync(null)
-      await call('start_chain', validLinks, folder, null)
+      await call('start_chain', validLinks, folder, null, jobId)
     } else {
       setPickNext('plan')
       setStep('pick')
@@ -154,7 +154,7 @@ export default function Synchronizer({ onBack, onSetup }) {
       setStep('downloading')
     } else {
       setStep('planning')
-      await call('start_chain_download', [], true, playlist)
+      await call('start_chain_download', [], true, playlist, jobId)
     }
   }
 
@@ -165,7 +165,7 @@ export default function Synchronizer({ onBack, onSetup }) {
     }
     setDeleteArmed(false)
     const paths = sync.orphans.filter((o) => orphans.has(o.path)).map((o) => o.path)
-    const results = await call('sync_delete', paths)
+    const results = await call('sync_delete', paths, jobId)
     setDeleteResults(results)
     setSync((prev) => ({ ...prev, orphans: prev.orphans.filter((o) => !results.some((r) => r.ok && r.path === o.path)) }))
     orphans.clear()
@@ -214,7 +214,8 @@ export default function Synchronizer({ onBack, onSetup }) {
       <PageHeader
         title="Synchronizer"
         subtitle={subtitle}
-        onBack={step === 'destination' ? onBack : reset}
+        onBack={onBack}
+        backLabel="Home"
         action={<TutorialButton onClick={tutorial.toggle} open={tutorial.open} />}
       />
       <Tutorial id="synchronizer" open={tutorial.open} onClose={tutorial.close} />
@@ -418,11 +419,12 @@ export default function Synchronizer({ onBack, onSetup }) {
 
       {step === 'downloading' && sync && (
         <DownloadRunner
+          jobId={jobId}
           videos={selectedVideos}
           playlistName={null}
           outputDirectory={sync.folder}
           operation="sync"
-          starter={() => call('start_chain_download', selectedVideos, toRekordbox, rekordboxPlaylist)}
+          starter={() => call('start_chain_download', selectedVideos, toRekordbox, rekordboxPlaylist, jobId)}
           onReset={reset}
           resetLabel="New sync"
           doneActions={

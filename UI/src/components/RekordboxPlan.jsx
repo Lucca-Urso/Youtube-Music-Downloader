@@ -63,7 +63,7 @@ export default function RekordboxPlan({ plan, onApplied, onBack, backLabel = 'Ba
     setArmed(false)
     setBusy(true)
     setError(null)
-    const outcome = await call('rekordbox_sync_apply', [...addChecked], [...removeChecked])
+    const outcome = await call('rekordbox_sync_apply', [...addChecked], [...removeChecked], plan.folder)
     setBusy(false)
     if (outcome.error) {
       setError(outcome.error)

@@ -24,17 +24,18 @@ export function Card({ children, className = '', style }) {
   )
 }
 
-export function PageHeader({ title, subtitle, onBack, action }) {
+export function PageHeader({ title, subtitle, onBack, action, backLabel }) {
   return (
     <header className="flex items-center gap-3 pt-8 pb-10">
       <button
         onClick={onBack}
-        className="flex h-9 w-9 items-center justify-center rounded-full bg-white/[0.06] text-zinc-400 transition-colors hover:bg-white/[0.12] hover:text-white"
-        aria-label="Back"
+        className={`flex h-9 items-center justify-center gap-1.5 rounded-full bg-white/[0.06] text-zinc-400 transition-colors hover:bg-white/[0.12] hover:text-white ${backLabel ? 'px-3 pr-4 text-sm' : 'w-9'}`}
+        aria-label={backLabel || 'Back'}
       >
         <svg viewBox="0 0 24 24" className="h-5 w-5 fill-none stroke-current" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round">
           <path d="M15 6l-6 6 6 6" />
         </svg>
+        {backLabel}
       </button>
       <div className="min-w-0 flex-1">
         <h1 className="text-xl font-semibold text-white">{title}</h1>
