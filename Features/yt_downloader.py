@@ -373,16 +373,67 @@ def is_safe_track_id(value):
     return bool(value) and isinstance(value, str) and re.fullmatch(r"[A-Za-z0-9_-]{1,64}", value) is not None
 
 
-def post_download_arguments(video):
+def post_download_arguments(video, sidecar_path=None):
     from providers import TAGS
 
     source_tag = TAGS.get(video.get("source") or "youtube", "YOUTUBE_ID")
-    arguments = f"%(filepath)q {source_tag} %(id)q"
+    arguments = f"%(filepath)q"
+
+    if sidecar_path:
+        arguments += f' --meta "{sidecar_path}"'
+
+    arguments += f" {source_tag} %(id)q"
 
     if is_safe_track_id(video.get("spotify_id")) and source_tag != "SPOTIFY_ID":
         arguments += f' SPOTIFY_ID {video["spotify_id"]}'
 
     return arguments
+
+
+def sidecar_payload(video):
+    from providers import TAGS
+
+    origin = video.get("origin") or {}
+    truth_source = origin.get("source") or video.get("origin_source") or video.get("source") or "youtube"
+    tags = {"UMUPY_SOURCE": truth_source}
+
+    for name, tag in TAGS.items():
+        value = origin.get("id") if name == truth_source and origin.get("id") else video.get(f"{name}_id")
+
+        if name == (video.get("source") or "youtube"):
+            value = video.get("id")
+
+        if name == "spotify" and video.get("spotify_id"):
+            value = video["spotify_id"]
+
+        if is_safe_track_id(str(value) if value is not None else None):
+            tags[tag] = str(value)
+
+    metadata = {
+        "title": origin.get("title") or video.get("title"),
+        "artists": origin.get("artists") or video.get("artists") or [],
+        "album": origin.get("album") or video.get("album"),
+        "genre": origin.get("genre") or video.get("genre"),
+        "year": origin.get("year") or video.get("year"),
+        "track_number": origin.get("track_number"),
+    }
+
+    return {"tags": tags, "metadata": {key: value for key, value in metadata.items() if value}}
+
+
+def write_sidecar(video, output_directory):
+    import json
+    import tempfile
+
+    os.makedirs(output_directory, exist_ok=True)
+    handle = tempfile.NamedTemporaryFile(
+        "w", suffix=".umupy.json", prefix=".meta-", dir=output_directory, delete=False, encoding="utf-8"
+    )
+
+    with handle:
+        json.dump(sidecar_payload(video), handle)
+
+    return handle.name
 
 
 DEFAULT_SLEEP_ARGUMENTS = ["--sleep-requests", "2", "--sleep-interval", "5", "--max-sleep-interval", "10"]
@@ -391,7 +442,8 @@ DEFAULT_SLEEP_ARGUMENTS = ["--sleep-requests", "2", "--sleep-interval", "5", "--
 def download_video(video, output_directory, output_template, script_directory, ffmpeg_path, capture=False, sleep_arguments=None):
     output_path = os.path.join(output_directory, output_template)
     fix_artwork_script = get_fix_artwork_script()
-    arguments = post_download_arguments(video)
+    sidecar_path = write_sidecar(video, output_directory)
+    arguments = post_download_arguments(video, sidecar_path)
 
     if getattr(sys, "frozen", False):
         post_download_command = f'"{sys.executable}" --fix-artwork {arguments}'
@@ -441,6 +493,11 @@ def download_video(video, output_directory, output_template, script_directory, f
 
     if return_code != 0:
         remove_residual_thumbnails(output_directory, images_before, video.get("title"))
+
+    try:
+        os.remove(sidecar_path)
+    except OSError:
+        pass
 
     return (return_code, error_text) if capture else return_code
 

@@ -110,6 +110,11 @@ def heal_ids(matched_pairs):
         try:
             embed_tag(file["path"], TAGS[source], track_id)
             file[field] = track_id
+
+            if not file.get("umupy_source"):
+                embed_tag(file["path"], "UMUPY_SOURCE", source)
+                file["umupy_source"] = source
+
             healed += 1
         except Exception:
             continue

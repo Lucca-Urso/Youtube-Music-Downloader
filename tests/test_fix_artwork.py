@@ -203,3 +203,89 @@ def test_main_with_invalid_arguments_exits(monkeypatch, capsys):
 
     assert exit_info.value.code == 1
     assert "Usage" in capsys.readouterr().out
+
+
+def read_frame(path, frame_id):
+    frames = MP3(path).tags.getall(frame_id)
+    return str(frames[0]) if frames else None
+
+
+def test_embed_metadata_writes_id3_fields_and_cleans_youtube_noise(make_mp3):
+    from mutagen.id3 import COMM, TCON, TRCK, TXXX
+
+    path = make_mp3("meta", title="YT title", artist="YT artist")
+    audio = MP3(path)
+    audio.tags.add(TCON(encoding=3, text=["Music"]))
+    audio.tags.add(TRCK(encoding=3, text=["63"]))
+    audio.tags.add(COMM(encoding=3, lang="eng", desc="", text=["https://youtube"]))
+    audio.tags.add(TXXX(encoding=3, desc="purl", text=["https://youtube"]))
+    audio.save(v2_version=3)
+
+    fix_artwork.embed_metadata(
+        path, b"img", {"UMUPY_SOURCE": "spotify", "SPOTIFY_ID": "s1"},
+        {"title": "Real", "artists": ["A", "B"], "album": "Alb", "genre": "House", "year": "2021", "track_number": 2},
+    )
+
+    assert read_frame(path, "TIT2") == "Real"
+    assert read_frame(path, "TPE1") == "A, B"
+    assert read_frame(path, "TALB") == "Alb"
+    assert read_frame(path, "TCON") == "House"
+    assert read_frame(path, "TDRC") == "2021"
+    assert read_frame(path, "TRCK") == "2"
+    assert read_txxx(path, "UMUPY_SOURCE") == "spotify"
+    assert read_txxx(path, "purl") is None
+    assert MP3(path).tags.getall("COMM") == []
+
+
+def test_embed_metadata_without_metadata_drops_placeholder_genre_and_track(make_mp3):
+    from mutagen.id3 import TCON, TRCK
+
+    path = make_mp3("plain", title="Keep", artist="Me")
+    audio = MP3(path)
+    audio.tags.add(TCON(encoding=3, text=["Music"]))
+    audio.tags.add(TRCK(encoding=3, text=["63"]))
+    audio.save(v2_version=3)
+
+    fix_artwork.embed_metadata(path, None, {"YOUTUBE_ID": "y"})
+
+    assert read_frame(path, "TIT2") == "Keep"
+    assert read_frame(path, "TCON") is None
+    assert read_frame(path, "TRCK") is None
+
+    audio = MP3(path)
+    audio.tags.add(TCON(encoding=3, text=["Trance"]))
+    audio.save(v2_version=3)
+    fix_artwork.embed_metadata(path, None, {})
+    assert read_frame(path, "TCON") == "Trance"
+    assert fix_artwork.embed_metadata(path, None, {}, {"artists": "Solo"}) is None
+    assert read_frame(path, "TPE1") == "Solo"
+
+
+def test_sidecar_arguments(tmp_path):
+    import json
+
+    sidecar = tmp_path / "m.json"
+    sidecar.write_text(json.dumps({"tags": {"UMUPY_SOURCE": "spotify"}, "metadata": {"title": "T"}}))
+
+    parsed = fix_artwork.parse_arguments(["a.mp3", "--meta", str(sidecar), "YOUTUBE_ID", "y"])
+    assert parsed == ("a.mp3", {"UMUPY_SOURCE": "spotify", "YOUTUBE_ID": "y"}, {"title": "T"})
+
+    assert fix_artwork.parse_arguments(["a.mp3", "--meta", str(tmp_path / "missing.json"), "YOUTUBE_ID", "y"]) == ("a.mp3", {"YOUTUBE_ID": "y"})
+    assert fix_artwork.parse_arguments(["a.mp3", "--meta"]) == ("a.mp3", {})
+
+    sidecar.write_text("not json")
+    assert fix_artwork.parse_arguments(["a.mp3", "--meta", str(sidecar)]) == ("a.mp3", {})
+
+    sidecar.write_text(json.dumps({"metadata": {"title": "T"}}))
+    assert fix_artwork.parse_arguments(["a.mp3", "--meta", str(sidecar), "odd"]) == ("a.mp3", {}, {"title": "T"})
+
+
+def test_fix_audio_artwork_passes_metadata_through(make_mp3, tmp_path, capsys):
+    path = make_mp3("Full")
+    make_image(tmp_path / "Full.png")
+
+    fix_artwork.fix_audio_artwork(path, {"SOUNDCLOUD_ID": "9"}, {"title": "Full Title", "genre": "Techno"})
+
+    assert read_frame(path, "TIT2") == "Full Title"
+    assert read_frame(path, "TCON") == "Techno"
+    assert read_txxx(path, "SOUNDCLOUD_ID") == "9"

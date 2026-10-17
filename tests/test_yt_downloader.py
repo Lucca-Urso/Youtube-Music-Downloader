@@ -296,7 +296,8 @@ def test_download_video_passes_spotify_id_and_frozen_exec(fake_run, tmp_path, mo
 
     exec_argument = fake_run.last()[fake_run.last().index("--exec") + 1]
     assert "--fix-artwork" in exec_argument
-    assert exec_argument.endswith("%(filepath)q YOUTUBE_ID %(id)q SPOTIFY_ID sp9")
+    assert "--meta" in exec_argument
+    assert exec_argument.endswith("YOUTUBE_ID %(id)q SPOTIFY_ID sp9")
 
 
 def test_download_video_tags_soundcloud_source(fake_run, tmp_path):
@@ -305,12 +306,44 @@ def test_download_video_tags_soundcloud_source(fake_run, tmp_path):
     )
 
     exec_argument = fake_run.last()[fake_run.last().index("--exec") + 1]
-    assert exec_argument.endswith("%(filepath)q SOUNDCLOUD_ID %(id)q SPOTIFY_ID sp9")
+    assert exec_argument.endswith("SOUNDCLOUD_ID %(id)q SPOTIFY_ID sp9")
 
 
 def test_post_download_arguments_edge_cases():
     assert yt_downloader.post_download_arguments({"source": "unknown"}) == "%(filepath)q YOUTUBE_ID %(id)q"
     assert yt_downloader.post_download_arguments({"source": "spotify", "spotify_id": "sp"}) == "%(filepath)q SPOTIFY_ID %(id)q"
+    assert yt_downloader.post_download_arguments({"source": "youtube"}, "/tmp/m.json") == '%(filepath)q --meta "/tmp/m.json" YOUTUBE_ID %(id)q'
+
+
+def test_sidecar_payload_uses_origin_as_source_of_truth():
+    video = {
+        "id": "yt1", "title": "YT Title", "source": "youtube", "spotify_id": "sp1",
+        "origin": {"source": "spotify", "id": "sp1", "title": "Real Title", "artists": ["A", "B"], "album": "Alb", "genre": "House", "year": "2020", "track_number": 3},
+    }
+
+    payload = yt_downloader.sidecar_payload(video)
+
+    assert payload["tags"] == {"UMUPY_SOURCE": "spotify", "YOUTUBE_ID": "yt1", "SPOTIFY_ID": "sp1"}
+    assert payload["metadata"] == {"title": "Real Title", "artists": ["A", "B"], "album": "Alb", "genre": "House", "year": "2020", "track_number": 3}
+
+    plain = yt_downloader.sidecar_payload({"id": "sc9", "title": "T", "source": "soundcloud"})
+    assert plain["tags"] == {"UMUPY_SOURCE": "soundcloud", "SOUNDCLOUD_ID": "sc9"}
+    assert plain["metadata"] == {"title": "T"}
+
+
+def test_write_sidecar_creates_json_in_output_folder(tmp_path):
+    path = yt_downloader.write_sidecar({"id": "v", "title": "T", "source": "youtube"}, str(tmp_path / "out"))
+
+    assert path.startswith(str(tmp_path / "out"))
+    assert path.endswith(".umupy.json")
+    import json
+    assert json.load(open(path))["tags"]["YOUTUBE_ID"] == "v"
+
+
+def test_download_video_removes_sidecar(fake_run, tmp_path):
+    yt_downloader.download_video(VIDEO, str(tmp_path), "%(title)s.%(ext)s", "/dir", "/bin/ffmpeg")
+
+    assert not [f for f in os.listdir(tmp_path) if f.endswith(".umupy.json")]
 
 
 def test_download_video_drops_unsafe_spotify_id(fake_run, tmp_path):

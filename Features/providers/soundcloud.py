@@ -27,6 +27,8 @@ def entry_to_track(entry):
     if "formats" in entry and not entry.get("formats"):
         extra["unavailable"] = "Not downloadable from SoundCloud (protected track)"
 
+    date = entry.get("release_date") or entry.get("upload_date") or ""
+
     return base.make_track(
         NAME,
         entry.get("id"),
@@ -34,6 +36,10 @@ def entry_to_track(entry):
         artists=artists,
         duration=round(duration) if duration else None,
         url=entry.get("webpage_url") or entry.get("url"),
+        album=entry.get("album"),
+        genre=entry.get("genre"),
+        year=date[:4] or None,
+        playlist=entry.get("playlist_title"),
         **extra,
     )
 

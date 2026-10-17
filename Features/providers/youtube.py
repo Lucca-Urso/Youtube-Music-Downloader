@@ -23,7 +23,7 @@ def resolve(url):
     videos = yt_downloader.extract_videos(url, script_directory)
     error = None if videos else yt_downloader.probe_url_error(url, script_directory)
 
-    tracks = [base.make_track(NAME, v["id"], v["title"], url=v["url"]) for v in videos]
+    tracks = [base.make_track(NAME, v["id"], v["title"], url=v["url"], playlist=playlist_name or None) for v in videos]
 
     return {"name": playlist_name or None, "tracks": tracks, "error": error}
 

@@ -3,6 +3,7 @@ import os
 from providers import TAGS
 
 TAG_FIELDS = {tag: f"{name}_id" for name, tag in TAGS.items()}
+TAG_FIELDS["UMUPY_SOURCE"] = "umupy_source"
 
 
 def read_file(path):
@@ -16,6 +17,7 @@ def read_file(path):
         "youtube_id": None,
         "spotify_id": None,
         "soundcloud_id": None,
+        "umupy_source": None,
     }
 
     try:

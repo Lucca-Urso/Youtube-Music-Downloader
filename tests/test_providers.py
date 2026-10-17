@@ -149,9 +149,9 @@ def test_soundcloud_entry_without_formats_is_unavailable():
 
 
 def test_soundcloud_entry_to_track():
-    track = soundcloud.entry_to_track({"id": 1, "title": "T", "artist": "Art", "uploader": "Up", "duration": 10.6, "url": "u"})
+    track = soundcloud.entry_to_track({"id": 1, "title": "T", "artist": "Art", "uploader": "Up", "duration": 10.6, "url": "u", "genre": "House", "release_date": "20200101", "playlist_title": "Set"})
 
-    assert track == {"id": "1", "title": "T", "artists": ["Art"], "duration": 11, "url": "u", "source": "soundcloud"}
+    assert track == {"id": "1", "title": "T", "artists": ["Art"], "duration": 11, "url": "u", "source": "soundcloud", "album": None, "genre": "House", "year": "2020", "playlist": "Set"}
     assert soundcloud.entry_to_track({"id": 2, "title": "T"})["artists"] == []
     assert soundcloud.entry_to_track({"id": 2, "title": "T"})["duration"] is None
 

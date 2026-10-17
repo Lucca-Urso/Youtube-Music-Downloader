@@ -93,7 +93,7 @@ class DownloaderApi:
             matcher = sources.FallbackMatcher(run_id, status)
 
             for track in tracks:
-                origin = {"title": track["title"], "artists": track["artists"]}
+                origin = sources.origin_of(track)
 
                 try:
                     video, _ = matcher.match(track)
@@ -106,7 +106,7 @@ class DownloaderApi:
 
                 if video:
                     video["duplicate"] = index.contains(track["source"], track["id"])
-                    video["origin"] = origin
+                    sources.attach_origin(video, track)
                     status.append("matched", video)
                 else:
                     status.append("unmatched", origin)

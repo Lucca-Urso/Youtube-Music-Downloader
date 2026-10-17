@@ -78,6 +78,7 @@ class SynchronizerApi:
 
                 if video:
                     video["duplicate"] = index.contains(track["source"], track["id"])
+                    sources.attach_origin(video, track)
 
                 missing_entries.append({
                     "title": track["title"],

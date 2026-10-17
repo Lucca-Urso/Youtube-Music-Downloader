@@ -100,11 +100,15 @@ def fetch_playlist(spotify, playlist_url):
             if not track or not track.get("id"):
                 continue
 
+            album = track.get("album") or {}
             tracks.append({
                 "spotify_id": track["id"],
                 "title": track["name"],
                 "artists": [artist["name"] for artist in track["artists"]],
                 "duration": round(track["duration_ms"] / 1000),
+                "album": album.get("name"),
+                "year": (album.get("release_date") or "")[:4] or None,
+                "track_number": track.get("track_number"),
             })
 
         page = retry_call(lambda: spotify.next(page)) if page.get("next") else None

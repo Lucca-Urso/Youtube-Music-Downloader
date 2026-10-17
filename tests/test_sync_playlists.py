@@ -156,8 +156,10 @@ def test_heal_ids_embeds_provider_tag(make_mp3, tmp_path):
 
     assert sync_playlists.heal_ids(pairs) == 1
     assert pairs[0][1]["soundcloud_id"] == "sc1"
-    frames = [f for f in MP3(untagged).tags.getall("TXXX") if f.desc == "SOUNDCLOUD_ID"]
-    assert frames[0].text[0] == "sc1"
+    assert pairs[0][1]["umupy_source"] == "soundcloud"
+    frames = {f.desc: f.text[0] for f in MP3(untagged).tags.getall("TXXX")}
+    assert frames["SOUNDCLOUD_ID"] == "sc1"
+    assert frames["UMUPY_SOURCE"] == "soundcloud"
     assert sync_playlists.heal_spotify_ids is sync_playlists.heal_ids
 
 

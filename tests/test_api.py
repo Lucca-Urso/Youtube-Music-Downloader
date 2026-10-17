@@ -235,8 +235,9 @@ def test_spotify_worker_matches_and_marks_duplicates(api, project_dir, monkeypat
     assert status["playlist"] == "Mix"
     assert status["processed"] == 3
     assert [v["duplicate"] for v in status["matched"]] == [False, True]
-    assert status["matched"][0]["origin"] == {"title": "Song", "artists": ["Artist"]}
+    assert status["matched"][0]["origin"] == {"title": "Song", "artists": ["Artist"], "source": "spotify", "id": "s1", "playlist": "Mix", "genre": "Mix"}
     assert status["matched"][0]["source"] == "youtube"
+    assert status["matched"][0]["spotify_id"] == "s1"
     assert len(status["unmatched"]) == 1
     assert history.list_runs()[0]["status"] == "completed"
 

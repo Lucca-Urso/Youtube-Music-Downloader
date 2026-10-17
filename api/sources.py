@@ -65,6 +65,27 @@ def log_source_errors(run_id, sources):
             history.log_item(run_id, source["url"], "failed", detail=source["provider"], error=source["error"])
 
 
+ORIGIN_FIELDS = ("title", "artists", "album", "genre", "year", "track_number", "playlist")
+
+
+def origin_of(track):
+    origin = {key: track.get(key) for key in ORIGIN_FIELDS if track.get(key)}
+    origin.setdefault("artists", [])
+    origin["source"] = track.get("source") or "youtube"
+    origin["id"] = track.get("id")
+
+    if not origin.get("genre") and origin.get("playlist"):
+        origin["genre"] = origin["playlist"]
+
+    return origin
+
+
+def attach_origin(video, track):
+    video["origin"] = origin_of(track)
+    video.setdefault("spotify_id", track.get("spotify_id"))
+    return video
+
+
 def match_with_fallback(track, clients, run_id, status):
     label = matching.track_label(track)
 
