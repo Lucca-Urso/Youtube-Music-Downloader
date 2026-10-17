@@ -63,9 +63,105 @@ class RateLimiter:
             self.sleeper(max(wait, 0.1))
 
 
+class Coordinator:
+    def __init__(self, workers=None, limits=RATE_LIMITS, clock=time.monotonic, sleeper=time.sleep):
+        self.workers = dict(workers or WORKERS)
+        self.clock = clock
+        self.sleeper = sleeper
+        self.limiter = RateLimiter(limits=limits, clock=clock, sleeper=sleeper)
+        self.slots = {name: threading.BoundedSemaphore(count) for name, count in self.workers.items()}
+        self.lock = threading.Lock()
+        self.engines = set()
+        self.resume_at = 0.0
+        self.paused_reason = None
+        self.block_count = 0
+
+    def register(self, engine):
+        with self.lock:
+            self.engines.add(engine)
+
+    def unregister(self, engine):
+        with self.lock:
+            self.engines.discard(engine)
+
+            if not self.engines:
+                self.block_count = 0
+
+    def active_jobs(self, provider):
+        with self.lock:
+            return sum(1 for engine in self.engines if engine.uses(provider))
+
+    def acquire_slot(self, provider, cancel_event):
+        slot = self.slots.get(provider)
+
+        if slot is None:
+            return True
+
+        while not cancel_event.is_set():
+            if slot.acquire(timeout=0.5):
+                return True
+
+        return False
+
+    def release_slot(self, provider):
+        slot = self.slots.get(provider)
+
+        if slot is not None:
+            try:
+                slot.release()
+            except ValueError:
+                pass
+
+    def sleep_arguments(self, provider):
+        base_arguments = SLEEP_ARGUMENTS.get(provider)
+
+        if not base_arguments:
+            return None
+
+        jobs = max(1, self.active_jobs(provider))
+        scaled = []
+        iterator = iter(base_arguments)
+
+        for flag in iterator:
+            value = next(iterator)
+
+            if flag in ("--sleep-interval", "--max-sleep-interval"):
+                value = str(round(float(value) * (1 + 0.5 * (jobs - 1))))
+
+            scaled.extend([flag, value])
+
+        return scaled
+
+    def pause(self, reason, jitter=random.uniform):
+        with self.lock:
+            step = BACKOFF_STEPS[min(self.block_count, len(BACKOFF_STEPS) - 1)]
+            self.block_count += 1
+            delay = step + jitter(0, step * 0.2)
+            self.resume_at = max(self.resume_at, self.clock() + delay)
+            self.paused_reason = reason
+
+        return delay
+
+    def remaining_pause(self):
+        with self.lock:
+            return self.resume_at - self.clock()
+
+
+_SHARED = {}
+_SHARED_LOCK = threading.Lock()
+
+
+def shared_coordinator():
+    with _SHARED_LOCK:
+        if "coordinator" not in _SHARED:
+            _SHARED["coordinator"] = Coordinator()
+
+        return _SHARED["coordinator"]
+
+
 class DownloadEngine:
     def __init__(self, output_directory, ffmpeg_path, clients=None, on_event=None, template="%(title)s.%(ext)s",
-                 workers=None, clock=time.monotonic, sleeper=time.sleep, jitter=random.uniform):
+                 workers=None, clock=time.monotonic, sleeper=time.sleep, jitter=random.uniform, coordinator=None):
         self.output_directory = output_directory
         self.ffmpeg_path = ffmpeg_path
         self.template = template
@@ -75,16 +171,34 @@ class DownloadEngine:
         self.clock = clock
         self.sleeper = sleeper
         self.jitter = jitter
-        self.limiter = RateLimiter(clock=clock, sleeper=sleeper)
+        self.coordinator = coordinator or (Coordinator(workers=self.workers, clock=clock, sleeper=sleeper) if workers else shared_coordinator())
+        self.limiter = self.coordinator.limiter
         self.lock = threading.Lock()
         self.script_directory = yt_downloader.get_script_directory()
-        self.resume_at = 0.0
-        self.paused_reason = None
-        self.block_count = 0
+        self.providers_in_use = set()
         self.active = {}
         self.results = []
         self.cancel_event = threading.Event()
         self.skipped = []
+
+    def uses(self, provider):
+        return provider in self.providers_in_use
+
+    @property
+    def resume_at(self):
+        return self.coordinator.resume_at
+
+    @resume_at.setter
+    def resume_at(self, value):
+        self.coordinator.resume_at = value
+
+    @property
+    def paused_reason(self):
+        return self.coordinator.paused_reason
+
+    @property
+    def block_count(self):
+        return self.coordinator.block_count
 
     def emit(self, kind, payload):
         self.on_event(kind, payload)
@@ -98,14 +212,17 @@ class DownloadEngine:
         return self.cancel_event.is_set()
 
     def snapshot(self):
+        remaining = self.coordinator.remaining_pause()
+
         with self.lock:
-            paused = self.clock() < self.resume_at and not self.cancelled
+            paused = remaining > 0 and not self.cancelled
             return {
                 "active": [dict(item) for item in self.active.values()],
                 "paused": paused,
                 "paused_reason": self.paused_reason if paused else None,
-                "resume_in": max(0, round(self.resume_at - self.clock())) if paused else 0,
+                "resume_in": max(0, round(remaining)) if paused else 0,
                 "cancelled": self.cancelled,
+                "shared_jobs": {name: self.coordinator.active_jobs(name) for name in self.providers_in_use},
             }
 
     def set_active(self, track, provider, retrying):
@@ -146,8 +263,7 @@ class DownloadEngine:
 
     def wait_if_paused(self):
         while not self.cancelled:
-            with self.lock:
-                remaining = self.resume_at - self.clock()
+            remaining = self.coordinator.remaining_pause()
 
             if remaining <= 0:
                 return
@@ -155,13 +271,7 @@ class DownloadEngine:
             self.sleeper(min(remaining, 1.0))
 
     def pause(self, reason):
-        with self.lock:
-            step = BACKOFF_STEPS[min(self.block_count, len(BACKOFF_STEPS) - 1)]
-            self.block_count += 1
-            delay = step + self.jitter(0, step * 0.2)
-            self.resume_at = max(self.resume_at, self.clock() + delay)
-            self.paused_reason = reason
-
+        delay = self.coordinator.pause(reason, self.jitter)
         self.emit("paused", {"reason": reason, "seconds": round(delay)})
         return delay
 
@@ -169,7 +279,7 @@ class DownloadEngine:
         video = {**candidate, "source": provider}
         return yt_downloader.download_video(
             video, self.output_directory, self.template, self.script_directory, self.ffmpeg_path,
-            capture=True, sleep_arguments=SLEEP_ARGUMENTS.get(provider),
+            capture=True, sleep_arguments=self.coordinator.sleep_arguments(provider),
             on_line=(lambda line: self.report_line(track, line)) if track is not None else None,
             cancel_event=self.cancel_event,
         )
@@ -184,9 +294,15 @@ class DownloadEngine:
             if self.cancelled:
                 return False, "Cancelled"
 
-            self.limiter.acquire(provider)
-            self.set_active(track, provider, retrying)
-            return_code, error_text = self.download_once(candidate, provider, track)
+            if not self.coordinator.acquire_slot(provider, self.cancel_event):
+                return False, "Cancelled"
+
+            try:
+                self.limiter.acquire(provider)
+                self.set_active(track, provider, retrying)
+                return_code, error_text = self.download_once(candidate, provider, track)
+            finally:
+                self.coordinator.release_slot(provider)
 
             if return_code == 0:
                 return True, None
@@ -290,6 +406,8 @@ class DownloadEngine:
         for track in tracks:
             groups.setdefault(track.get("source") or "youtube", []).append(track)
 
+        self.providers_in_use = set(groups) | set(providers.DOWNLOAD_ORDER)
+        self.coordinator.register(self)
         pools = []
 
         try:
@@ -302,6 +420,8 @@ class DownloadEngine:
         finally:
             for pool in pools:
                 pool.shutdown(wait=True)
+
+            self.coordinator.unregister(self)
 
         with self.lock:
             return list(self.results)

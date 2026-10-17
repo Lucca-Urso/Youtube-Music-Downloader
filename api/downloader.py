@@ -193,7 +193,7 @@ class DownloaderApi:
         job = self._job(job_id)
         status = job.download.snapshot()
         engine = job.engine
-        snapshot = engine.snapshot() if engine else {"active": [], "paused": False, "paused_reason": None, "resume_in": 0, "cancelled": status["cancelled"]}
+        snapshot = engine.snapshot() if engine else {"active": [], "paused": False, "paused_reason": None, "resume_in": 0, "cancelled": status["cancelled"], "shared_jobs": {}}
         status.update(snapshot)
 
         if status["running"] and snapshot["active"]:

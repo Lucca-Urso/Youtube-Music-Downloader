@@ -169,6 +169,11 @@ export default function DownloadRunner({
             Paused to avoid a block. Resuming in {status.resume_in}s.
           </div>
         )}
+        {status?.shared_jobs && Object.values(status.shared_jobs).some((n) => n > 1) && (
+          <p className="mt-3 text-xs text-zinc-500">
+            Sharing the download slots with {Math.max(...Object.values(status.shared_jobs)) - 1} other operation(s): waits between tracks are longer to stay under the radar.
+          </p>
+        )}
         {status?.active?.length > 0 && (
           <div className="mt-5 flex flex-col gap-4">
             {status.active.map((item, index) => (

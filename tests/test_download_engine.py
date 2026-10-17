@@ -1,4 +1,5 @@
 import threading
+import time
 
 import pytest
 
@@ -83,7 +84,7 @@ def test_engine_downloads_all_tracks_in_parallel_pools(engine_factory):
     assert {c["id"]: c["sleep"] for c in calls}["a"] == download_engine.SLEEP_ARGUMENTS["youtube"]
     assert {c["id"]: c["sleep"] for c in calls}["c"] == download_engine.SLEEP_ARGUMENTS["soundcloud"]
     assert [kind for kind, _ in events].count("finished") == 3
-    assert engine.snapshot() == {"active": [], "paused": False, "paused_reason": None, "resume_in": 0, "cancelled": False}
+    assert engine.snapshot() == {"active": [], "paused": False, "paused_reason": None, "resume_in": 0, "cancelled": False, "shared_jobs": {"youtube": 0, "soundcloud": 0}}
 
 
 def test_engine_falls_back_to_another_provider(engine_factory, monkeypatch):
@@ -301,3 +302,104 @@ def test_cancel_during_pause_wakes_immediately(engine_factory):
 
     engine.wait_if_paused()
     assert engine.attempt(track("a"), track("a"), "youtube", False) == (False, "Cancelled")
+
+
+def make_coordinator(clock, workers=None):
+    return download_engine.Coordinator(workers=workers or {"youtube": 2, "soundcloud": 1}, clock=clock, sleeper=clock.sleep)
+
+
+def test_coordinator_scales_sleep_with_active_jobs():
+    clock = Clock()
+    coordinator = make_coordinator(clock)
+    one = download_engine.DownloadEngine("/tmp", "/bin/ffmpeg", coordinator=coordinator, clock=clock, sleeper=clock.sleep)
+    two = download_engine.DownloadEngine("/tmp", "/bin/ffmpeg", coordinator=coordinator, clock=clock, sleeper=clock.sleep)
+    three = download_engine.DownloadEngine("/tmp", "/bin/ffmpeg", coordinator=coordinator, clock=clock, sleeper=clock.sleep)
+
+    assert coordinator.sleep_arguments("youtube") == ["--sleep-requests", "2", "--sleep-interval", "6", "--max-sleep-interval", "13"]
+    assert coordinator.sleep_arguments("unknown") is None
+
+    for engine in (one, two, three):
+        engine.providers_in_use = {"youtube"}
+        coordinator.register(engine)
+
+    assert coordinator.active_jobs("youtube") == 3
+    assert coordinator.active_jobs("soundcloud") == 0
+    assert coordinator.sleep_arguments("youtube") == ["--sleep-requests", "2", "--sleep-interval", "12", "--max-sleep-interval", "26"]
+
+    coordinator.unregister(one)
+    assert coordinator.sleep_arguments("youtube")[3] == "9"
+    coordinator.unregister(two)
+    coordinator.unregister(three)
+    assert coordinator.active_jobs("youtube") == 0
+
+
+def test_coordinator_slots_cap_concurrency_across_engines(monkeypatch):
+    clock = Clock()
+    coordinator = make_coordinator(clock, {"youtube": 2})
+    running = []
+    peak = []
+    lock = threading.Lock()
+    release = threading.Event()
+
+    def fake_download(video, *args, **kwargs):
+        with lock:
+            running.append(video["id"])
+            peak.append(len(running))
+
+        release.wait(timeout=2)
+
+        with lock:
+            running.remove(video["id"])
+
+        return 0, None
+
+    monkeypatch.setattr(yt_downloader, "download_video", fake_download)
+    engines = [
+        download_engine.DownloadEngine("/tmp", "/bin/ffmpeg", coordinator=coordinator, workers={"youtube": 3}, clock=clock, sleeper=lambda s: time.sleep(0.01))
+        for _ in range(3)
+    ]
+    threads = [threading.Thread(target=engine.run, args=([track(f"{i}-{n}") for n in range(2)],)) for i, engine in enumerate(engines)]
+    [t.start() for t in threads]
+    time.sleep(0.3)
+    release.set()
+    [t.join() for t in threads]
+
+    assert max(peak) <= 2
+    assert sum(len(engine.results) for engine in engines) == 6
+
+
+def test_coordinator_pause_is_shared_between_engines():
+    clock = Clock()
+    coordinator = make_coordinator(clock)
+    first = download_engine.DownloadEngine("/tmp", "/bin/ffmpeg", coordinator=coordinator, clock=clock, sleeper=clock.sleep, jitter=lambda a, b: 0)
+    second = download_engine.DownloadEngine("/tmp", "/bin/ffmpeg", coordinator=coordinator, clock=clock, sleeper=clock.sleep, jitter=lambda a, b: 0)
+
+    assert first.pause("429") == 30
+    assert second.snapshot()["paused"] is True
+    assert second.snapshot()["resume_in"] == 30
+    assert second.pause("again") == 60
+    assert first.block_count == 2
+
+    coordinator.register(first)
+    coordinator.unregister(first)
+    assert coordinator.block_count == 0
+
+
+def test_coordinator_slot_acquire_gives_up_when_cancelled():
+    clock = Clock()
+    coordinator = make_coordinator(clock, {"youtube": 1})
+    cancel = threading.Event()
+    assert coordinator.acquire_slot("youtube", cancel) is True
+    cancel.set()
+    assert coordinator.acquire_slot("youtube", cancel) is False
+    assert coordinator.acquire_slot("unknown", cancel) is True
+    coordinator.release_slot("youtube")
+    coordinator.release_slot("youtube")
+    coordinator.release_slot("unknown")
+
+
+def test_shared_coordinator_is_a_singleton():
+    assert download_engine.shared_coordinator() is download_engine.shared_coordinator()
+    engine = download_engine.DownloadEngine("/tmp", "/bin/ffmpeg")
+    assert engine.coordinator is download_engine.shared_coordinator()
+    engine.resume_at = 0.0
