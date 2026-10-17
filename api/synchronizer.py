@@ -5,37 +5,19 @@ import providers
 import sync_playlists
 from api import base, sources
 
-SYNC_DEFAULTS = {
-    "running": False,
-    "phase": None,
-    "playlist": None,
-    "folder": None,
-    "total": 0,
-    "processed": 0,
-    "in_sync": 0,
-    "orphans": [],
-    "missing": [],
-    "sources": [],
-    "current": None,
-    "error": None,
-}
-
-
 class SynchronizerApi:
-    def __init__(self):
-        self._sync = base.JobStatus(**SYNC_DEFAULTS)
-
     def select_folder(self):
         return base.pick_path("folder")
 
-    def start_sync_analysis(self, urls, folder=None, folder_factory=None, scan_folders=None):
+    def start_sync_analysis(self, urls, folder=None, folder_factory=None, scan_folders=None, job_id=None):
         urls = [urls] if isinstance(urls, str) else list(urls)
-        self._sync.reset(running=True, phase="fetching", folder=folder)
-        base.start_thread(self._sync_worker, urls, folder, folder_factory, scan_folders)
+        job = self._job(job_id)
+        job.sync.reset(running=True, phase="fetching", folder=folder)
+        base.start_thread(self._sync_worker, job, urls, folder, folder_factory, scan_folders)
         return True
 
-    def _sync_worker(self, urls, folder, folder_factory=None, scan_folders=None):
-        status = self._sync
+    def _sync_worker(self, job, urls, folder, folder_factory=None, scan_folders=None):
+        status = job.sync
 
         def work(context):
             index = base.build_scan_index(scan_folders)
@@ -45,6 +27,7 @@ class SynchronizerApi:
             if not tracks:
                 raise Exception(sources.first_source_error(found))
 
+            job.label = job.label or name
             target_folder = folder
 
             if not target_folder and folder_factory:
@@ -122,12 +105,13 @@ class SynchronizerApi:
 
         base.run_job(status, work, "sync_check", " + ".join(urls))
 
-    def get_sync_status(self):
-        return self._sync.snapshot()
+    def get_sync_status(self, job_id=None):
+        return self._job(job_id).sync.snapshot()
 
-    def sync_delete(self, paths):
-        folder = self._sync.get("folder")
-        playlist = self._sync.get("playlist")
+    def sync_delete(self, paths, job_id=None):
+        sync = self._job(job_id).sync
+        folder = sync.get("folder")
+        playlist = sync.get("playlist")
 
         run_id = history.start_run("sync_delete", target=playlist or folder, total=len(paths))
         results = sync_playlists.delete_files(paths, folder or "")

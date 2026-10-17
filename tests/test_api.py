@@ -192,7 +192,7 @@ def test_open_output_directory_windows(api, monkeypatch):
     opened = []
     monkeypatch.setattr(platform, "system", lambda: "Windows")
     monkeypatch.setattr(os, "startfile", lambda path: opened.append(path), raising=False)
-    api._download["output_directory"] = "/out"
+    api._job().download["output_directory"] = "/out"
 
     assert api.open_output_directory() == "/out"
     assert opened == ["/out"]
@@ -310,15 +310,15 @@ def test_match_with_fallback_reports_retry_state(api, project_dir, monkeypatch):
 
     def fake_find(track, clients, on_attempt=None, order=None):
         on_attempt("youtube", False)
-        states.append(dict(api._analysis["current"]))
+        states.append(dict(api._job().analysis["current"]))
         on_attempt("soundcloud", True)
-        states.append(dict(api._analysis["current"]))
+        states.append(dict(api._job().analysis["current"]))
         return None, [{"provider": "youtube", "status": "error", "error": "x", "score": None}]
 
     monkeypatch.setattr(matching, "find_download_source", fake_find)
     run_id = history.start_run("spotify_convert")
 
-    result = sources.match_with_fallback(spotify_track("s1"), {}, run_id, api._analysis)
+    result = sources.match_with_fallback(spotify_track("s1"), {}, run_id, api._job().analysis)
 
     assert result is None
     assert states == [
@@ -455,7 +455,7 @@ def test_run_engine_notifies_finished_items(api, project_dir, monkeypatch):
     finished = []
     run_id = history.start_run("youtube_download")
 
-    results = api._run_engine([VIDEO], str(project_dir), run_id, on_finished=lambda payload: finished.append(payload["id"]))
+    results = api._run_engine(api._job(), [VIDEO], str(project_dir), run_id, on_finished=lambda payload: finished.append(payload["id"]))
 
     assert [r["ok"] for r in results] == [True]
     assert finished == ["v1"]
@@ -821,7 +821,7 @@ def test_sync_delete(api, project_dir, tmp_path):
     existing.write_bytes(b"")
     outside = tmp_path / "outside.mp3"
     outside.write_bytes(b"")
-    api._sync["folder"] = str(folder)
+    api._job().sync["folder"] = str(folder)
 
     results = api.sync_delete([str(existing), str(folder / "missing.mp3"), str(outside)])
 

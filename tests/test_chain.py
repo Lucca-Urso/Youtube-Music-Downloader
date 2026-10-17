@@ -51,7 +51,7 @@ def test_chain_download_requires_analysis(api):
 def test_chain_download_then_rekordbox_plan(api, project_dir, monkeypatch, tmp_path):
     folder = tmp_path / "Mix"
     folder.mkdir()
-    api._sync.update(folder=str(folder), playlist="Mix")
+    api._job().sync.update(folder=str(folder), playlist="Mix")
     monkeypatch.setattr(yt_downloader, "find_ffmpeg", lambda: "/bin/ffmpeg")
     monkeypatch.setattr(yt_downloader, "download_video", lambda *a, **k: (0, None))
     plan = {"playlist": "Mix", "exists": False, "folder": str(folder), "running": False, "add": [], "keep": 0, "remove": []}
@@ -73,7 +73,7 @@ def test_chain_download_then_rekordbox_plan(api, project_dir, monkeypatch, tmp_p
 
 
 def test_chain_download_without_rekordbox_and_without_videos(api, project_dir, tmp_path):
-    api._sync.update(folder=str(tmp_path), playlist=None)
+    api._job().sync.update(folder=str(tmp_path), playlist=None)
 
     api.start_chain_download([], rekordbox=False)
     status = api.get_chain_status()
@@ -84,7 +84,7 @@ def test_chain_download_without_rekordbox_and_without_videos(api, project_dir, t
 
 
 def test_chain_reports_rekordbox_plan_error(api, project_dir, monkeypatch, tmp_path):
-    api._sync.update(folder=str(tmp_path), playlist="Mix")
+    api._job().sync.update(folder=str(tmp_path), playlist="Mix")
     monkeypatch.setattr(api, "rekordbox_sync_plan", lambda f, name: (_ for _ in ()).throw(RuntimeError("db locked")))
 
     api.start_chain_download([], True, "Mix")

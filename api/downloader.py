@@ -12,33 +12,10 @@ OPERATION_LABEL = {
     "sync": "sync_download",
 }
 
-ANALYSIS_DEFAULTS = {
-    "running": False,
-    "phase": None,
-    "processed": 0,
-    "total": 0,
-    "playlist": None,
-    "matched": [],
-    "unmatched": [],
-    "sources": [],
-    "current": None,
-    "error": None,
-}
-
-DOWNLOAD_DEFAULTS = {
-    "running": False,
-    "total": 0,
-    "current": None,
-    "items": [],
-    "output_directory": None,
-}
-
 
 class DownloaderApi:
-    def __init__(self):
-        self._analysis = base.JobStatus(**ANALYSIS_DEFAULTS)
-        self._download = base.JobStatus(**DOWNLOAD_DEFAULTS)
-        self._engine = None
+    def _job(self, job_id=None):
+        return self._jobs.get(job_id)
 
     def list_download_folders(self):
         downloads_directory = yt_downloader.get_downloads_directory()
@@ -63,17 +40,18 @@ class DownloaderApi:
             "ffmpeg": bool(yt_downloader.find_ffmpeg()),
         }
 
-    def start_analysis(self, urls, scan_folders=None):
+    def start_analysis(self, urls, scan_folders=None, job_id=None):
         urls = [urls] if isinstance(urls, str) else list(urls)
-        self._analysis.reset(running=True, phase="fetching")
-        base.start_thread(self._analysis_worker, urls, scan_folders)
+        job = self._job(job_id)
+        job.analysis.reset(running=True, phase="fetching")
+        base.start_thread(self._analysis_worker, job, urls, scan_folders)
         return True
 
     def start_spotify_analysis(self, url, scan_folders=None):
         return self.start_analysis([url], scan_folders)
 
-    def _analysis_worker(self, urls, scan_folders):
-        status = self._analysis
+    def _analysis_worker(self, job, urls, scan_folders):
+        status = job.analysis
 
         def work(context):
             if not yt_downloader.find_ffmpeg():
@@ -82,6 +60,7 @@ class DownloaderApi:
             index = base.build_scan_index(scan_folders)
             found, tracks = sources.resolve_sources(urls, status)
             name = sources.describe_sources(found)
+            job.label = job.label or name
             run_id = history.start_run("playlist_analysis", target=name, total=len(tracks))
             context["run_id"] = run_id
             sources.log_source_errors(run_id, found)
@@ -115,13 +94,13 @@ class DownloaderApi:
 
         base.run_job(status, work, "playlist_analysis", " + ".join(urls))
 
-    def get_analysis_status(self):
-        return self._analysis.snapshot()
+    def get_analysis_status(self, job_id=None):
+        return self._job(job_id).analysis.snapshot()
 
     def get_spotify_status(self):
         return self.get_analysis_status()
 
-    def start_download(self, videos, playlist_name=None, operation="youtube", output_directory=None):
+    def start_download(self, videos, playlist_name=None, operation="youtube", output_directory=None, job_id=None):
         downloads_directory = yt_downloader.get_downloads_directory()
 
         if output_directory:
@@ -134,21 +113,24 @@ class DownloaderApi:
         else:
             output_directory = downloads_directory
 
-        self._download.reset(running=True, total=len(videos), output_directory=output_directory)
-        base.start_thread(self._download_worker, videos, output_directory, playlist_name, operation)
+        job = self._job(job_id)
+        job.label = playlist_name or job.label or os.path.basename(output_directory)
+        job.cancel_requested = False
+        job.download.reset(running=True, total=len(videos), output_directory=output_directory)
+        base.start_thread(self._download_worker, job, videos, output_directory, playlist_name, operation)
         return output_directory
 
-    def _download_worker(self, videos, output_directory, playlist_name, operation):
+    def _download_worker(self, job, videos, output_directory, playlist_name, operation):
         run_id = history.start_run(
             OPERATION_LABEL.get(operation, "youtube_download"),
             target=playlist_name or "Single videos",
             total=len(videos),
         )
-        self._run_engine(videos, output_directory, run_id)
-        self._download.update(running=False, current=None)
+        self._run_engine(job, videos, output_directory, run_id)
+        job.download.update(running=False, current=None)
 
-    def _run_engine(self, videos, output_directory, run_id, on_finished=None):
-        status = self._download
+    def _run_engine(self, job, videos, output_directory, run_id, on_finished=None):
+        status = job.download
 
         def record(*args, **kwargs):
             try:
@@ -164,8 +146,8 @@ class DownloaderApi:
                     on_finished(payload)
 
                 record(
-                    payload["title"], "ok" if payload["ok"] else "failed",
-                    detail=f"{payload['url']} via {payload['provider']}", error=payload["error"],
+                    payload["title"], "cancelled" if payload["error"] == "Cancelled" else ("ok" if payload["ok"] else "failed"),
+                    detail=f"{payload['url']} via {payload['provider']}", error=None if payload["error"] == "Cancelled" else payload["error"],
                 )
             elif kind == "attempt":
                 label = {"error": "failed"}.get(payload["status"], payload["status"])
@@ -180,17 +162,38 @@ class DownloaderApi:
                 )
 
         engine = download_engine.DownloadEngine(output_directory, yt_downloader.find_ffmpeg(), on_event=on_event)
-        self._engine = engine
+        job.engine = engine
+
+        if job.cancel_requested:
+            engine.cancel()
+
         results = engine.run(videos)
-        self._engine = None
-        failed = sum(1 for result in results if not result["ok"])
-        history.finish_run(run_id, "completed_with_errors" if failed else "completed")
+        job.engine = None
+        cancelled = engine.cancelled
+        failed = sum(1 for result in results if not result["ok"] and result["error"] != "Cancelled")
+        skipped = len(engine.skipped) + sum(1 for result in results if result["error"] == "Cancelled")
+
+        if cancelled:
+            record("Download stopped by the user", "cancelled", detail=f"{skipped} track(s) not downloaded")
+
+        history.finish_run(run_id, "cancelled" if cancelled else ("completed_with_errors" if failed else "completed"))
+        status.update(cancelled=cancelled)
         return results
 
-    def get_status(self):
-        status = self._download.snapshot()
-        engine = self._engine
-        snapshot = engine.snapshot() if engine else {"active": [], "paused": False, "paused_reason": None, "resume_in": 0}
+    def cancel_download(self, job_id=None):
+        job = self._job(job_id)
+        job.cancel_requested = True
+
+        if job.engine is not None:
+            job.engine.cancel()
+
+        return {"ok": True, "running": job.download.get("running")}
+
+    def get_status(self, job_id=None):
+        job = self._job(job_id)
+        status = job.download.snapshot()
+        engine = job.engine
+        snapshot = engine.snapshot() if engine else {"active": [], "paused": False, "paused_reason": None, "resume_in": 0, "cancelled": status["cancelled"]}
         status.update(snapshot)
 
         if status["running"] and snapshot["active"]:
@@ -198,6 +201,6 @@ class DownloaderApi:
 
         return status
 
-    def open_output_directory(self):
-        directory = self._download.get("output_directory") or yt_downloader.get_downloads_directory()
+    def open_output_directory(self, job_id=None):
+        directory = self._job(job_id).download.get("output_directory") or yt_downloader.get_downloads_directory()
         return base.open_in_file_manager(directory)
