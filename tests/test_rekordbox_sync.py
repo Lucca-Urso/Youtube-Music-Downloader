@@ -271,3 +271,16 @@ def test_apply_sync_adds_content_with_metadata(music, tmp_path):
     assert db.added_fields[0]["Title"] == "Alpha"
     assert db.added_fields[0]["ArtistID"] == 1
     assert db.artists[0].Name == "Artist A"
+
+
+def test_database_stamp_changes_with_file(tmp_path):
+    import rekordbox_sync
+
+    db = SimpleNamespace(db_directory=str(tmp_path))
+    assert rekordbox_sync.database_stamp(db) is None
+
+    (tmp_path / "master.db").write_bytes(b"a")
+    first = rekordbox_sync.database_stamp(db)
+    (tmp_path / "master.db").write_bytes(b"abc")
+
+    assert rekordbox_sync.database_stamp(db) != first

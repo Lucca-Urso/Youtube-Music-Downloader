@@ -2,6 +2,7 @@ import { useEffect, useState } from 'react'
 import { call } from '../api'
 import { Button, Card, Checkbox, ErrorBox, Notice, PageHeader, Spinner, StatusIcon } from '../components/ui'
 import Tutorial, { TutorialButton, useTutorial } from '../components/Tutorial'
+import { useSteadyInterval } from '../hooks/useSteadyInterval'
 import { useSetToggle } from '../hooks/useSetToggle'
 
 function XmlHelp({ onClose }) {
@@ -53,6 +54,7 @@ export default function PlaylistBuilder({ onBack }) {
   const [error, setError] = useState(null)
   const [help, setHelp] = useState(false)
   const [armed, setArmed] = useState(false)
+  const [running, setRunning] = useState(false)
 
   const pickSource = async (mode) => {
     const path = await call('rekordbox_select_source', mode)
@@ -98,6 +100,15 @@ export default function PlaylistBuilder({ onBack }) {
     setError(null)
     setArmed(false)
   }
+
+  useSteadyInterval(
+    async () => {
+      const status = await call('rekordbox_status')
+      setRunning(Boolean(status.running))
+    },
+    2000,
+    step === 'preview' && Boolean(analysis),
+  )
 
   const selectedTracks = analysis
     ? analysis.playlists.filter((p) => checked.has(p.name)).reduce((sum, p) => sum + p.matched.length, 0)
@@ -162,7 +173,7 @@ export default function PlaylistBuilder({ onBack }) {
             </p>
           </div>
 
-          {analysis.running && <Notice>RekordBox is open. Close it before creating the playlists.</Notice>}
+          {running && <Notice>RekordBox is open. Close it and the button unlocks by itself.</Notice>}
 
           <Card className="max-h-[440px] overflow-y-auto">
             {analysis.playlists.map((playlist, index) => {
@@ -236,7 +247,7 @@ export default function PlaylistBuilder({ onBack }) {
             </Button>
             <div className="flex items-center gap-3">
               {armed && <span className="text-xs text-[#ff9f0a]">This writes to your RekordBox database.</span>}
-              <Button onClick={create} disabled={!checked.size || analysis.running}>
+              <Button onClick={create} disabled={!checked.size || running}>
                 {armed ? 'Confirm' : `Create ${checked.size} ${checked.size === 1 ? 'playlist' : 'playlists'}`}
               </Button>
             </div>

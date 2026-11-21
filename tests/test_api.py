@@ -924,3 +924,51 @@ def test_main_with_ui_build(monkeypatch, tmp_path):
 
     assert calls["args"][1] == str(entry / "index.html")
     assert calls["start"] == {"debug": False}
+
+
+def test_rekordbox_status_and_fresh_reopen(api, monkeypatch, tmp_path):
+    import rekordbox_playlist_creator as rpc
+    import rekordbox_sync
+
+    state = {"running": True}
+    monkeypatch.setattr(rpc, "rekordbox_is_running", lambda: state["running"])
+
+    assert api.rekordbox_status() == {"running": True}
+    state["running"] = False
+    assert api.rekordbox_status() == {"running": False}
+
+    opened = []
+    closed = []
+
+    def make_db():
+        db = SimpleNamespace(close=lambda: closed.append(True), db_directory=str(tmp_path), get_playlist=lambda: [])
+        opened.append(db)
+        return db
+
+    monkeypatch.setattr(rpc, "open_database", make_db)
+    monkeypatch.setattr(
+        rekordbox_sync, "plan_sync",
+        lambda db, folder, name: {"playlist": "P", "exists": False, "folder": folder, "add": [], "keep": [], "remove": []},
+    )
+
+    api.rekordbox_sync_plan(str(tmp_path), "P")
+    api.rekordbox_sync_plan(str(tmp_path), "P")
+    assert len(opened) == 1
+
+    api.rekordbox_sync_plan(str(tmp_path), "P", True)
+    assert len(opened) == 2
+    assert closed == [True]
+
+
+def test_rekordbox_sync_apply_refuses_stale_plan(api, monkeypatch, tmp_path):
+    import rekordbox_playlist_creator as rpc
+
+    (tmp_path / "master.db").write_bytes(b"one")
+    db = SimpleNamespace(close=lambda: None, db_directory=str(tmp_path))
+    monkeypatch.setattr(rpc, "rekordbox_is_running", lambda: False)
+    api._rekordbox = {"db": db, "plan": {"playlist": "P"}, "source": "s", "stamp": (1, 3)}
+
+    result = api.rekordbox_sync_apply([], [])
+
+    assert result["stale"] is True
+    assert "changed" in result["error"]

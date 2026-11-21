@@ -24,22 +24,28 @@ class PlaylistBuilderApi:
             ],
         }
 
-    def _open_rekordbox(self):
+    def _open_rekordbox(self, fresh=False):
         current = (self._rekordbox or {}).get("db")
 
-        if current is not None:
+        if current is not None and not fresh:
             try:
                 current.get_playlist()
                 self._rekordbox = {"db": current}
                 return current
             except Exception:
-                try:
-                    current.close()
-                except Exception:
-                    pass
+                pass
+
+        if current is not None:
+            try:
+                current.close()
+            except Exception:
+                pass
 
         self._rekordbox = None
         return rpc.open_database()
+
+    def rekordbox_status(self):
+        return {"running": bool(rpc.rekordbox_is_running())}
 
     def rekordbox_analyze(self, source_path):
         try:
@@ -116,17 +122,17 @@ class PlaylistBuilderApi:
 
         return {"playlists": names, "suggestion": match or suggestion, "exists": match is not None}
 
-    def rekordbox_sync_plan(self, folder, playlist_name=None):
+    def rekordbox_sync_plan(self, folder, playlist_name=None, fresh=False):
         if not folder or not os.path.isdir(folder):
             return {"error": "Choose an existing folder first."}
 
         try:
-            db = self._open_rekordbox()
+            db = self._open_rekordbox(fresh)
         except Exception as error:
             return {"error": f"Could not open the RekordBox database: {error}"}
 
         plan = rekordbox_sync.plan_sync(db, folder, playlist_name or None)
-        self._rekordbox = {"db": db, "plan": plan, "source": folder}
+        self._rekordbox = {"db": db, "plan": plan, "source": folder, "stamp": rekordbox_sync.database_stamp(db)}
 
         return {
             "playlist": plan["playlist"],
@@ -138,7 +144,7 @@ class PlaylistBuilderApi:
             "remove": [{"song_id": s["song_id"], "path": s["path"], "title": s["title"], "artist": s["artist"]} for s in plan["remove"]],
         }
 
-    def rekordbox_sync_apply(self, add_paths, remove_song_ids, folder=None):
+    def rekordbox_sync_apply(self, add_paths, remove_song_ids, folder=None, update_paths=(), relink_paths=()):
         if self._rekordbox is None or "plan" not in self._rekordbox:
             return {"error": "Nothing planned yet."}
 
@@ -147,6 +153,9 @@ class PlaylistBuilderApi:
 
         if rpc.rekordbox_is_running():
             return {"error": "RekordBox is running. Close it before writing to the database."}
+
+        if self._rekordbox.get("stamp") != rekordbox_sync.database_stamp(self._rekordbox["db"]):
+            return {"error": "RekordBox changed since this list was made. The list was refreshed; review it again.", "stale": True}
 
         plan = self._rekordbox["plan"]
         run_id = history.start_run("rekordbox_sync", target=plan["playlist"], total=len(add_paths) + len(remove_song_ids))

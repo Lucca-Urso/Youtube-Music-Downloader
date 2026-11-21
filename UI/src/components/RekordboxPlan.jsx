@@ -1,5 +1,6 @@
 import { useEffect, useState } from 'react'
 import { call } from '../api'
+import { useSteadyInterval } from '../hooks/useSteadyInterval'
 import { Button, Card, Checkbox, ErrorBox, Notice, StatusIcon } from './ui'
 
 function Row({ item, checked, onToggle, note, tone = 'text-zinc-300' }) {
@@ -20,13 +21,46 @@ function Row({ item, checked, onToggle, note, tone = 'text-zinc-300' }) {
   )
 }
 
-export default function RekordboxPlan({ plan, onApplied, onBack, backLabel = 'Back' }) {
+export default function RekordboxPlan({ plan: initialPlan, onApplied, onBack, backLabel = 'Back' }) {
+  const [refreshed, setRefreshed] = useState(null)
+  const plan = refreshed || initialPlan
+  const [running, setRunning] = useState(Boolean(initialPlan?.running))
+  const [refreshing, setRefreshing] = useState(false)
   const [addChecked, setAddChecked] = useState(new Set())
   const [removeChecked, setRemoveChecked] = useState(new Set())
   const [armed, setArmed] = useState(false)
   const [busy, setBusy] = useState(false)
   const [error, setError] = useState(null)
   const [result, setResult] = useState(null)
+
+  useEffect(() => {
+    setRefreshed(null)
+    setRunning(Boolean(initialPlan?.running))
+  }, [initialPlan])
+
+  const refreshPlan = async () => {
+    if (!plan?.folder) return
+    setRefreshing(true)
+    const next = await call('rekordbox_sync_plan', plan.folder, plan.playlist, true)
+    setRefreshing(false)
+    if (next && !next.error) {
+      setRefreshed(next)
+      setRunning(Boolean(next.running))
+    }
+  }
+
+  useSteadyInterval(
+    async () => {
+      const status = await call('rekordbox_status')
+      if (status.running) {
+        setRunning(true)
+        return
+      }
+      if (running) await refreshPlan()
+    },
+    2000,
+    Boolean(plan && !plan.error && !result && !busy),
+  )
 
   useEffect(() => {
     setAddChecked(new Set((plan?.add || []).map((t) => t.path)))
@@ -66,6 +100,7 @@ export default function RekordboxPlan({ plan, onApplied, onBack, backLabel = 'Ba
     const outcome = await call('rekordbox_sync_apply', [...addChecked], [...removeChecked], plan.folder)
     setBusy(false)
     if (outcome.error) {
+      if (outcome.stale) await refreshPlan()
       setError(outcome.error)
       return
     }
@@ -108,7 +143,7 @@ export default function RekordboxPlan({ plan, onApplied, onBack, backLabel = 'Ba
         <p className="truncate text-xs text-zinc-600">{plan.folder}</p>
       </div>
 
-      {plan.running && <Notice>RekordBox is open. Close it before applying the changes.</Notice>}
+      {running && <Notice>RekordBox is open. Close it and this list refreshes by itself.</Notice>}
 
       {total === 0 && (
         <div className="flex flex-col items-center py-10 text-center">
@@ -166,7 +201,7 @@ export default function RekordboxPlan({ plan, onApplied, onBack, backLabel = 'Ba
         </Button>
         <div className="flex items-center gap-3">
           {armed && <span className="text-xs text-[#ff9f0a]">A backup of the database is saved first.</span>}
-          <Button onClick={apply} disabled={nothingSelected || busy || plan.running}>
+          <Button onClick={apply} disabled={nothingSelected || busy || running || refreshing}>
             {busy ? 'Applying...' : armed ? 'Confirm changes' : 'Apply to RekordBox'}
           </Button>
         </div>

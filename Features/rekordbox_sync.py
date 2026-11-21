@@ -169,6 +169,16 @@ def plan_sync(db, folder, playlist_name=None):
     }
 
 
+def database_stamp(db):
+    path = os.path.join(str(getattr(db, "db_directory", "") or ""), "master.db")
+
+    if not os.path.isfile(path):
+        return None
+
+    stat = os.stat(path)
+    return (stat.st_mtime_ns, stat.st_size)
+
+
 def backup_database(db, backup_root):
     source = os.path.join(str(db.db_directory), "master.db")
 
